@@ -22,6 +22,7 @@ model User {
   transactions  Transaction[]
   accounts      Account[]
   sessions      Session[]
+  challenges    Challenge[]
 
   @@map("users")
 }
@@ -83,4 +84,44 @@ model Transaction {
   @@index([type])
   @@index([transactionDate])
   @@map("transactions")
+}
+
+// No-Spend Challenge
+// status: "active" | "completed" | "cancelled"
+model Challenge {
+  id            String         @id @default(cuid())
+  userId        String         @map("user_id")
+  name          String
+  durationDays  Int            @map("duration_days")   // 7 | 14 | 30
+  targetSaving  Decimal        @db.Decimal(15, 2) @map("target_saving")
+  status        String         @default("active")      // "active" | "completed" | "cancelled"
+  startDate     DateTime       @map("start_date")
+  endDate       DateTime       @map("end_date")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  days          ChallengeDay[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("challenges")
+}
+
+// Daily tracking per challenge
+// status: "success" | "fail" | "skipped"
+model ChallengeDay {
+  id          String    @id @default(cuid())
+  challengeId String    @map("challenge_id")
+  date        DateTime  @db.Date
+  status      String    // "success" | "fail" | "skipped"
+  note        String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  challenge   Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, date])
+  @@index([challengeId])
+  @@map("challenge_days")
 }
