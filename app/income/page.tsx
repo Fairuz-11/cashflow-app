@@ -7,6 +7,8 @@ import { deleteTransaction } from "@/lib/actions/transaction"
 import { TransactionData } from "@/types/transaction"
 import { IncomeAreaChart } from "@/components/income/income-area-chart"
 import { ExportModal } from "@/components/ui/export-modal"
+import { TransactionSearchBar, HighlightText } from "@/components/transactions/transaction-search-bar"
+import { useTransactionSearch } from "@/lib/hooks/use-transaction-search"
 import { useRouter } from "next/navigation"
 
 const ITEMS_PER_PAGE = 20
@@ -147,9 +149,19 @@ export default function IncomePage() {
   const [isLoading, setIsLoading]       = useState(true)
   const [userName, setUserName]         = useState<string | null>(null)
   const [page, setPage]                 = useState(1)
-  const [search, setSearch]             = useState("")
   const [filter, setFilter]             = useState<TimeFilter>("all")
   const [isExportOpen, setIsExportOpen] = useState(false)
+
+  // ─── Search hook ─────────────────────────────────────────────────
+  const {
+    query: search,
+    setQuery: setSearch,
+    isSearching,
+    results: searchResults,
+    hasQuery,
+    clearSearch,
+    totalMatches,
+  } = useTransactionSearch(transactions, { debounceMs: 300 })
 
   const fetchTransactions = useCallback(async () => {
     setIsLoading(true)
@@ -219,12 +231,19 @@ export default function IncomePage() {
     : null
 
   // ─── Filtered list ───────────────────────────────────────────────
+  // Kalau ada query → pakai hasil search hook, kalau tidak → semua transaksi
+  const baseList = useMemo(() =>
+    hasQuery ? searchResults.map(r => r.transaction) : transactions
+  , [hasQuery, searchResults, transactions])
+
+  // Map dari id ke SearchResult untuk highlight
+  const matchMap = useMemo(() => {
+    const m = new Map(searchResults.map(r => [r.transaction.id, r]))
+    return m
+  }, [searchResults])
+
   const filtered = useMemo(() => {
-    let r = transactions
-    if (search) {
-      const q = search.toLowerCase()
-      r = r.filter(t => t.description.toLowerCase().includes(q))
-    }
+    let r = baseList
     if (filter !== "all") {
       const start = new Date()
       if (filter === "today")       start.setHours(0, 0, 0, 0)
@@ -233,7 +252,7 @@ export default function IncomePage() {
       r = r.filter(t => new Date(t.transactionDate) >= start)
     }
     return r
-  }, [transactions, search, filter])
+  }, [baseList, filter])
 
   const totalFiltered = useMemo(() => filtered.reduce((s, t) => s + t.amount, 0), [filtered])
   const totalPages    = Math.ceil(filtered.length / ITEMS_PER_PAGE)
@@ -253,7 +272,7 @@ export default function IncomePage() {
     }))
   }, [paginated])
 
-  const isFiltering = search !== "" || filter !== "all"
+  const isFiltering = hasQuery || filter !== "all"
 
   // ─── Render ──────────────────────────────────────────────────────
   return (
@@ -361,26 +380,16 @@ export default function IncomePage() {
 
             {/* 4. Search + Filter */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative flex-1">
-                <svg className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-                <input
-                  type="text"
-                  placeholder="Cari transaksi..."
-                  value={search}
-                  onChange={e => { setSearch(e.target.value); setPage(1) }}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-100"
-                />
-                {search && (
-                  <button onClick={() => { setSearch(""); setPage(1) }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
-                    <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                )}
-              </div>
+              <TransactionSearchBar
+                value={search}
+                onChange={v => { setSearch(v); setPage(1) }}
+                onClear={() => { clearSearch(); setPage(1) }}
+                isSearching={isSearching}
+                totalMatches={totalMatches}
+                hasQuery={hasQuery}
+                placeholder="Cari nama, nominal, atau tanggal..."
+                accentColor="emerald"
+              />
               <div className="flex gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 shrink-0">
                 {(["all", "today", "week", "month"] as TimeFilter[]).map(v => {
                   const labels: Record<TimeFilter, string> = { all: "Semua", today: "Hari ini", week: "7 hari", month: "30 hari" }
@@ -462,7 +471,13 @@ export default function IncomePage() {
 
                             {/* Info */}
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-medium text-slate-800">{t.description}</p>
+                              <p className="truncate text-sm font-medium text-slate-800">
+                                <HighlightText
+                                  text={t.description}
+                                  indices={matchMap.get(t.id)?.matches.find(m => m.field === "description")?.indices ?? []}
+                                  accentColor="emerald"
+                                />
+                              </p>
                               <p className="mt-0.5 text-xs text-slate-400">{fmtDate(t.transactionDate)}</p>
                             </div>
 
