@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { DashboardLayout } from "@/components/layout/dashboard-layout"
 import { WalletCard } from "@/components/wallet/wallet-card"
 import { WalletFormModal } from "@/components/wallet/wallet-form-modal"
+import { InternalTransferModal } from "@/components/wallet/internal-transfer-modal"
 import { restoreWallet } from "@/lib/actions/wallet"
 import type { WalletWithBalance, WalletData } from "@/types/wallet"
 
@@ -22,6 +23,7 @@ export default function WalletPage() {
   const [userName,    setUserName]              = useState<string | null>(null)
   const [showCreate,  setShowCreate]            = useState(false)
   const [editTarget,  setEditTarget]            = useState<WalletData | null>(null)
+  const [showTransfer, setShowTransfer]         = useState(false)
   const [showArchived, setShowArchived]         = useState(false)
   const [restoringId,  setRestoringId]          = useState<string | null>(null)
 
@@ -82,6 +84,18 @@ export default function WalletPage() {
             </svg>
             Tambah
           </button>
+          {wallets.length >= 2 && (
+            <button
+              onClick={() => setShowTransfer(true)}
+              className="flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 active:scale-95 transition-all"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                  d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+              </svg>
+              Transfer
+            </button>
+          )}
         </div>
 
         {/* ── Total saldo ── */}
@@ -211,6 +225,13 @@ export default function WalletPage() {
         <WalletFormModal
           wallet={editTarget}
           onClose={() => setEditTarget(null)}
+          onSuccess={load}
+        />
+      )}
+
+      {showTransfer && (
+        <InternalTransferModal
+          onClose={() => setShowTransfer(false)}
           onSuccess={load}
         />
       )}
