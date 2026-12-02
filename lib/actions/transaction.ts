@@ -15,6 +15,7 @@ function toTransactionData(t: Transaction): TransactionData {
     ...t,
     type: t.type as "income" | "expense",
     amount: Number(t.amount),
+    walletId: t.walletId ?? null,
   }
 }
 
@@ -143,13 +144,31 @@ export async function createTransaction(data: z.infer<typeof transactionSchema>)
   try {
     const validatedData = transactionSchema.parse(data)
 
+    // Validasi wallet ownership jika walletId disertakan
+    if (validatedData.walletId) {
+      const wallet = await prisma.wallet.findFirst({
+        where: { id: validatedData.walletId, userId: user.id, status: "active" },
+      })
+      if (!wallet) {
+        return { success: false, error: "Wallet tidak ditemukan atau tidak aktif" }
+      }
+    }
+
     const transaction = await prisma.transaction.create({
-      data: { ...validatedData, userId: user.id },
+      data: {
+        type:            validatedData.type,
+        description:     validatedData.description,
+        amount:          validatedData.amount,
+        transactionDate: validatedData.transactionDate,
+        userId:          user.id,
+        walletId:        validatedData.walletId ?? null,
+      },
     })
 
     revalidatePath("/dashboard")
     revalidatePath("/income")
     revalidatePath("/expense")
+    if (validatedData.walletId) revalidatePath("/wallet")
 
     return { success: true, transaction: toTransactionData(transaction) }
   } catch (error) {
@@ -178,14 +197,33 @@ export async function updateTransaction(
       return { success: false, error: "Transaksi tidak ditemukan" }
     }
 
+    // Validasi wallet baru jika disertakan
+    if (validatedData.walletId) {
+      const wallet = await prisma.wallet.findFirst({
+        where: { id: validatedData.walletId, userId: user.id, status: "active" },
+      })
+      if (!wallet) {
+        return { success: false, error: "Wallet tidak ditemukan atau tidak aktif" }
+      }
+    }
+
     const transaction = await prisma.transaction.update({
       where: { id },
-      data: validatedData,
+      data: {
+        type:            validatedData.type,
+        description:     validatedData.description,
+        amount:          validatedData.amount,
+        transactionDate: validatedData.transactionDate,
+        walletId:        validatedData.walletId ?? null,
+      },
     })
 
     revalidatePath("/dashboard")
     revalidatePath("/income")
     revalidatePath("/expense")
+    // Revalidate wallet lama dan baru kalau berbeda
+    if (existingTransaction.walletId) revalidatePath("/wallet")
+    if (validatedData.walletId)       revalidatePath("/wallet")
 
     return { success: true, transaction: toTransactionData(transaction) }
   } catch (error) {
@@ -214,6 +252,7 @@ export async function deleteTransaction(id: string) {
     revalidatePath("/dashboard")
     revalidatePath("/income")
     revalidatePath("/expense")
+    if (existingTransaction.walletId) revalidatePath("/wallet")
 
     return { success: true }
   } catch {

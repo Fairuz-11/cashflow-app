@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/modal"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { LoadingButton } from "@/components/ui/loading"
+import { WalletSelector } from "@/components/wallet/wallet-selector"
 import { createTransaction, updateTransaction } from "@/lib/actions/transaction"
 import { TransactionData } from "@/types/transaction"
 
@@ -23,11 +24,18 @@ export function TransactionFormModal({
   transaction,
   onSuccess,
 }: TransactionFormModalProps) {
-  const [description, setDescription] = useState(transaction?.description ?? "")
-  const [amount, setAmount] = useState(transaction ? transaction.amount.toString() : "")
-  const [transactionDate, setTransactionDate] = useState(transaction ? new Date(transaction.transactionDate).toISOString().split("T")[0] : new Date().toISOString().split("T")[0])
-  const [error, setError] = useState("")
-  const [isLoading, setIsLoading] = useState(false)
+  const [description,      setDescription]      = useState(transaction?.description ?? "")
+  const [amount,           setAmount]            = useState(transaction ? transaction.amount.toString() : "")
+  const [transactionDate,  setTransactionDate]   = useState(
+    transaction
+      ? new Date(transaction.transactionDate).toISOString().split("T")[0]
+      : new Date().toISOString().split("T")[0]
+  )
+  const [walletId,         setWalletId]          = useState<string | null>(
+    transaction?.walletId ?? null
+  )
+  const [error,            setError]             = useState("")
+  const [isLoading,        setIsLoading]         = useState(false)
 
   const isEdit = !!transaction
 
@@ -35,7 +43,6 @@ export function TransactionFormModal({
     e.preventDefault()
     setError("")
 
-    // Validasi
     if (!description.trim()) {
       setError("Keterangan tidak boleh kosong")
       return
@@ -60,14 +67,12 @@ export function TransactionFormModal({
         description: description.trim(),
         amount: amountNum,
         transactionDate: new Date(transactionDate),
+        walletId: walletId ?? null,
       }
 
-      let result
-      if (isEdit && transaction) {
-        result = await updateTransaction(transaction.id, data)
-      } else {
-        result = await createTransaction(data)
-      }
+      const result = isEdit && transaction
+        ? await updateTransaction(transaction.id, data)
+        : await createTransaction(data)
 
       if (result.success) {
         onSuccess()
@@ -102,9 +107,7 @@ export function TransactionFormModal({
                 <LoadingButton />
                 Menyimpan...
               </span>
-            ) : (
-              "Simpan"
-            )}
+            ) : "Simpan"}
           </Button>
         </>
       }
@@ -144,6 +147,14 @@ export function TransactionFormModal({
           required
           min="0"
           step="0.01"
+          disabled={isLoading}
+        />
+
+        {/* Wallet selector — opsional, hanya tampil jika ada wallet */}
+        <WalletSelector
+          value={walletId}
+          onChange={setWalletId}
+          type={type}
           disabled={isLoading}
         />
       </form>

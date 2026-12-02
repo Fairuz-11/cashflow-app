@@ -10,6 +10,7 @@ export interface TransactionData {
   amount: number
   transactionDate: Date
   userId: string
+  walletId: string | null   // null = transaksi lama tanpa wallet
   createdAt: Date
   updatedAt: Date
 }
