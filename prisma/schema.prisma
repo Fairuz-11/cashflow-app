@@ -19,10 +19,14 @@ model User {
   image         String?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
-  transactions  Transaction[]
-  accounts      Account[]
-  sessions      Session[]
-  challenges    Challenge[]
+  transactions         Transaction[]
+  accounts             Account[]
+  sessions             Session[]
+  challenges           Challenge[]
+  wallets              Wallet[]
+  walletTransfers      WalletTransfer[]
+  externalTransfers    ExternalTransfer[]
+  balanceAdjustments   BalanceAdjustment[]
 
   @@map("users")
 }
@@ -75,15 +79,116 @@ model Transaction {
   amount           Decimal  @db.Decimal(15, 2)
   transactionDate  DateTime @map("transaction_date")
   userId           String   @map("user_id")
+  walletId         String?  @map("wallet_id")   // nullable — transaksi lama tidak punya wallet
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet Wallet? @relation(fields: [walletId], references: [id], onDelete: SetNull)
 
   @@index([userId])
   @@index([type])
   @@index([transactionDate])
+  @@index([walletId])
   @@map("transactions")
+}
+
+// ─── Wallet ──────────────────────────────────────────────────────
+// type: "cash" | "bank" | "e_wallet" | "other"
+// status: "active" | "archived"
+model Wallet {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  name           String
+  type           String   @default("other")  // "cash" | "bank" | "e_wallet" | "other"
+  icon           String?                      // nama ikon, misal: "wallet", "bank", "phone"
+  color          String?                      // hex color, misal: "#10b981"
+  initialBalance Decimal  @db.Decimal(15, 2) @default(0) @map("initial_balance")
+  status         String   @default("active") // "active" | "archived"
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions        Transaction[]
+  transfersOut        WalletTransfer[]    @relation("TransferFrom")
+  transfersIn         WalletTransfer[]    @relation("TransferTo")
+  externalTransfers   ExternalTransfer[]
+  adjustments         BalanceAdjustment[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("wallets")
+}
+
+// ─── Internal Transfer (antar wallet milik user yang sama) ────────
+// Disimpan terpisah agar tidak tercampur dengan income/expense
+model WalletTransfer {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  fromWalletId String   @map("from_wallet_id")
+  toWalletId   String   @map("to_wallet_id")
+  amount       Decimal  @db.Decimal(15, 2)
+  note         String?  @db.Text
+  transferDate DateTime @map("transfer_date")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user       User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fromWallet Wallet @relation("TransferFrom", fields: [fromWalletId], references: [id], onDelete: Restrict)
+  toWallet   Wallet @relation("TransferTo",   fields: [toWalletId],   references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([fromWalletId])
+  @@index([toWalletId])
+  @@index([transferDate])
+  @@map("wallet_transfers")
+}
+
+// ─── External Transfer (kirim uang ke rekening luar) ─────────────
+// Mengurangi saldo wallet sumber, tidak menambah saldo wallet lain
+model ExternalTransfer {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  walletId      String   @map("wallet_id")
+  amount        Decimal  @db.Decimal(15, 2)
+  recipient     String                       // nama/rekening penerima
+  note          String?  @db.Text
+  reference     String?                      // nomor referensi opsional
+  transferDate  DateTime @map("transfer_date")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([walletId])
+  @@index([transferDate])
+  @@map("external_transfers")
+}
+
+// ─── Balance Adjustment (penyesuaian saldo) ───────────────────────
+// Mencatat selisih antara saldo aplikasi dan saldo sebenarnya
+// amount bisa positif (saldo naik) atau negatif (saldo turun)
+model BalanceAdjustment {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  walletId       String   @map("wallet_id")
+  amount         Decimal  @db.Decimal(15, 2)   // bisa negatif
+  balanceBefore  Decimal  @db.Decimal(15, 2) @map("balance_before")
+  balanceAfter   Decimal  @db.Decimal(15, 2) @map("balance_after")
+  reason         String   @db.Text              // alasan wajib diisi
+  adjustmentDate DateTime @map("adjustment_date")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([walletId])
+  @@index([adjustmentDate])
+  @@map("balance_adjustments")
 }
 
 // No-Spend Challenge
