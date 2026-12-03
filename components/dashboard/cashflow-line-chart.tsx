@@ -1,210 +1,198 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, useRef, useCallback } from "react"
+import { FilterChips } from "@/components/ui/filter-chips"
 
 interface CashflowLineChartProps {
-  balanceData: Array<{
-    date: string
-    label: string
-    balance: number
-  }>
+  balanceData: Array<{ date: string; label: string; balance: number }>
 }
 
 type TimeRange = "1week" | "1month" | "3months" | "alltime"
 
-const WIDTH = 760
-const HEIGHT = 280
-const PADDING = { top: 20, right: 22, bottom: 42, left: 76 }
-const CHART_WIDTH = WIDTH - PADDING.left - PADDING.right
-const CHART_HEIGHT = HEIGHT - PADDING.top - PADDING.bottom
+const W = 760, H = 240
+const PAD = { top: 16, right: 8, bottom: 36, left: 8 }
+const CW = W - PAD.left - PAD.right
+const CH = H - PAD.top - PAD.bottom
 
-function formatCurrency(amount: number) {
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(amount)
+function fmtCompact(n: number) {
+  const abs = Math.abs(n)
+  const sign = n < 0 ? "−" : ""
+  if (abs >= 1_000_000) return `${sign}Rp ${(abs / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} jt`
+  if (abs >= 1_000)     return `${sign}Rp ${(abs / 1_000).toLocaleString("id-ID", { maximumFractionDigits: 0 })} rb`
+  return `${sign}Rp ${abs.toLocaleString("id-ID")}`
 }
 
-function formatCompact(amount: number) {
-  const abs = Math.abs(amount)
-  const sign = amount < 0 ? "-" : ""
-  if (abs >= 1_000_000) return `${sign}Rp${(abs / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 })} jt`
-  if (abs >= 1_000) return `${sign}Rp${(abs / 1_000).toLocaleString("id-ID", { maximumFractionDigits: 0 })} rb`
-  return `${sign}Rp${abs.toLocaleString("id-ID", { maximumFractionDigits: 0 })}`
+function fmtFull(n: number) {
+  return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(n)
 }
+
+const FILTERS: { value: TimeRange; label: string }[] = [
+  { value: "1week",   label: "1M" },
+  { value: "1month",  label: "1B" },
+  { value: "3months", label: "3B" },
+  { value: "alltime", label: "Semua" },
+]
 
 export function CashflowLineChart({ balanceData }: CashflowLineChartProps) {
-  const [timeRange, setTimeRange] = useState<TimeRange>("1month")
-  const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  const [range,  setRange]  = useState<TimeRange>("1month")
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
 
-  const filteredData = useMemo(() => {
-    if (balanceData.length === 0) return []
-    if (timeRange === "alltime") return balanceData
-
-    const days = timeRange === "1week" ? 7 : timeRange === "1month" ? 30 : 90
-    const latestDate = new Date(`${balanceData[balanceData.length - 1].date}T00:00:00.000Z`)
-    const cutoff = new Date(latestDate)
+  const filtered = useMemo(() => {
+    if (!balanceData.length) return []
+    if (range === "alltime") return balanceData
+    const days = range === "1week" ? 7 : range === "1month" ? 30 : 90
+    const latest = new Date(`${balanceData[balanceData.length - 1].date}T00:00:00Z`)
+    const cutoff = new Date(latest)
     cutoff.setUTCDate(cutoff.getUTCDate() - (days - 1))
-    const cutoffKey = cutoff.toISOString().slice(0, 10)
-    const inRange = balanceData.filter((point) => point.date >= cutoffKey)
+    const key = cutoff.toISOString().slice(0, 10)
+    const inRange = balanceData.filter(p => p.date >= key)
+    let prev: (typeof balanceData)[number] | undefined
+    for (const p of balanceData) { if (p.date >= key) break; prev = p }
+    return prev ? [prev, ...inRange] : inRange
+  }, [balanceData, range])
 
-    // Keep the balance immediately before the range so the line starts from its prior level.
-    let previous: (typeof balanceData)[number] | undefined
-    for (const point of balanceData) {
-      if (point.date >= cutoffKey) break
-      previous = point
+  const sampled = useMemo(() => {
+    if (filtered.length <= 140) return filtered
+    const step = Math.ceil((filtered.length - 1) / 139)
+    const s = filtered.filter((_, i) => i % step === 0)
+    if (s[s.length - 1]?.date !== filtered[filtered.length - 1].date) s.push(filtered[filtered.length - 1])
+    return s
+  }, [filtered])
+
+  const { linePath, areaPath, points, chartMin, chartRange } = useMemo(() => {
+    if (!sampled.length) return { linePath: "", areaPath: "", points: [], chartMin: 0, chartRange: 1 }
+    const minV = Math.min(0, ...sampled.map(p => p.balance))
+    const maxV = Math.max(0, ...sampled.map(p => p.balance))
+    const range = maxV - minV
+    const pad   = range > 0 ? range * 0.12 : Math.max(Math.abs(maxV) * 0.1, 1000)
+    const cMin  = minV - pad
+    const cMax  = maxV + pad
+    const cRange = cMax - cMin || 1
+    const xFor = (i: number) => PAD.left + (sampled.length <= 1 ? CW / 2 : (i / (sampled.length - 1)) * CW)
+    const yFor = (v: number) => PAD.top + CH - ((v - cMin) / cRange) * CH
+    const pts = sampled.map((p, i) => ({ x: xFor(i), y: yFor(p.balance), ...p }))
+    // Smooth bezier
+    let line = `M ${pts[0].x} ${pts[0].y}`
+    for (let i = 1; i < pts.length; i++) {
+      const cp1x = pts[i-1].x + (pts[i].x - pts[i-1].x) * 0.5
+      const cp2x = pts[i].x   - (pts[i].x - pts[i-1].x) * 0.5
+      line += ` C ${cp1x} ${pts[i-1].y} ${cp2x} ${pts[i].y} ${pts[i].x} ${pts[i].y}`
     }
-    return previous ? [previous, ...inRange] : inRange
-  }, [balanceData, timeRange])
+    const area = `${line} L ${pts[pts.length-1].x} ${PAD.top + CH} L ${pts[0].x} ${PAD.top + CH} Z`
+    return { linePath: line, areaPath: area, points: pts, chartMin: cMin, chartRange: cRange }
+  }, [sampled])
 
-  const plottedData = useMemo(() => {
-    if (filteredData.length <= 140) return filteredData
-    const step = Math.ceil((filteredData.length - 1) / 139)
-    const sampled = filteredData.filter((_, index) => index % step === 0)
-    const last = filteredData[filteredData.length - 1]
-    if (sampled[sampled.length - 1]?.date !== last.date) sampled.push(last)
-    return sampled
-  }, [filteredData])
+  const handlePointerMove = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
+    if (!points.length) return
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const svgX = ((e.clientX - rect.left) / rect.width) * W
+    let nearest = 0, minD = Infinity
+    for (let i = 0; i < points.length; i++) {
+      const d = Math.abs(points[i].x - svgX)
+      if (d < minD) { minD = d; nearest = i }
+    }
+    setHoverIdx(nearest)
+  }, [points])
 
-  const minValue = Math.min(0, ...plottedData.map((point) => point.balance))
-  const maxValue = Math.max(0, ...plottedData.map((point) => point.balance))
-  const valueRange = maxValue - minValue
-  const paddingValue = valueRange > 0 ? valueRange * 0.12 : Math.max(Math.abs(maxValue) * 0.1, 1000)
-  const chartMin = minValue - paddingValue
-  const chartMax = maxValue + paddingValue
-  const chartRange = chartMax - chartMin || 1
-  const xFor = (index: number) =>
-    PADDING.left + (plottedData.length <= 1 ? CHART_WIDTH / 2 : (index / (plottedData.length - 1)) * CHART_WIDTH)
-  const yFor = (value: number) => PADDING.top + CHART_HEIGHT - ((value - chartMin) / chartRange) * CHART_HEIGHT
-  const balancePath = plottedData.map((point, index) => `${index === 0 ? "M" : "L"} ${xFor(index)} ${yFor(point.balance)}`).join(" ")
-  const areaPath = plottedData.length > 1
-    ? `${balancePath} L ${xFor(plottedData.length - 1)} ${PADDING.top + CHART_HEIGHT} L ${xFor(0)} ${PADDING.top + CHART_HEIGHT} Z`
-    : ""
-  const selected = activeIndex !== null ? plottedData[activeIndex] : null
-  const filterButtons: Array<{ value: TimeRange; label: string }> = [
-    { value: "1week", label: "1W" },
-    { value: "1month", label: "1M" },
-    { value: "3months", label: "3M" },
-    { value: "alltime", label: "All Time" },
-  ]
+  const hovered = hoverIdx !== null ? points[hoverIdx] : null
+  const isPositiveBalance = (hovered?.balance ?? 0) >= 0
 
   return (
-    <section className="min-w-0 w-full rounded-[1.75rem] border border-slate-200/80 bg-white p-4 shadow-sm shadow-slate-200/40 sm:p-6">
-      <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">Cashflow market</p>
-          <h3 className="mt-1 text-lg font-bold tracking-tight text-slate-950">Pergerakan saldo</h3>
-          <p className="mt-1 text-sm text-slate-500">Saldo kumulatif berdasarkan transaksi dari waktu ke waktu</p>
-        </div>
-        <div className="flex w-fit flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1" aria-label="Pilih rentang waktu">
-          {filterButtons.map((button) => (
-            <button
-              key={button.value}
-              type="button"
-              onClick={() => {
-                setTimeRange(button.value)
-                setActiveIndex(null)
-              }}
-              aria-pressed={timeRange === button.value}
-              className={"rounded-lg px-3 py-2 text-xs font-semibold transition-colors " + (
-                timeRange === button.value
-                  ? "bg-white text-slate-900 shadow-sm"
-                  : "text-slate-500 hover:text-slate-900"
-              )}
-            >
-              {button.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-medium text-slate-500">
-        <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />Saldo kumulatif</span>
-        <span className="ml-auto text-[11px] text-slate-400">
-          {timeRange === "alltime" ? "Sejak transaksi pertama" : timeRange === "1week" ? "7 hari terakhir" : timeRange === "1month" ? "30 hari terakhir" : "90 hari terakhir"}
-        </span>
-      </div>
-
-      {plottedData.length > 0 ? (
-        <>
-          <div className="w-full min-w-0">
-            <svg
-              viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-              role="img"
-              aria-label="Grafik saldo kumulatif berdasarkan transaksi"
-              className="block h-auto w-full min-w-0 overflow-visible"
-            >
-              <defs>
-                <linearGradient id="balanceArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity="0.16" />
-                  <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              {[0, 1, 2, 3, 4].map((tick) => {
-                const value = chartMin + (chartRange / 4) * tick
-                const y = yFor(value)
-                return (
-                  <g key={tick}>
-                    <line x1={PADDING.left} x2={WIDTH - PADDING.right} y1={y} y2={y} stroke="#e2e8f0" strokeDasharray="4 6" />
-                    <text x={PADDING.left - 10} y={y + 4} textAnchor="end" fontSize="11" fill="#94a3b8">{formatCompact(value)}</text>
-                  </g>
-                )
-              })}
-              {areaPath && <path d={areaPath} fill="url(#balanceArea)" />}
-              <path d={balancePath} fill="none" stroke="#10b981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-              {plottedData.map((point, index) => {
-                const x = xFor(index)
-                const y = yFor(point.balance)
-                const isActive = activeIndex === index
-                const showLabel = plottedData.length <= 8 || index === 0 || index === plottedData.length - 1 || index === Math.floor(plottedData.length / 2)
-                return (
-                  <g
-                    key={point.date}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${point.label}: saldo ${formatCurrency(point.balance)}`}
-                    onClick={() => setActiveIndex(index)}
-                    onMouseEnter={() => setActiveIndex(index)}
-                    onMouseLeave={() => setActiveIndex(null)}
-                    onFocus={() => setActiveIndex(index)}
-                    onBlur={() => setActiveIndex(null)}
-                    className="cursor-pointer outline-none"
-                  >
-                    <rect x={x - 8} y={PADDING.top} width="16" height={CHART_HEIGHT} fill="transparent" />
-                    {isActive && <line x1={x} x2={x} y1={PADDING.top} y2={PADDING.top + CHART_HEIGHT} stroke="#cbd5e1" strokeDasharray="3 4" />}
-                    {(isActive || plottedData.length === 1) && <circle cx={x} cy={y} r={5} fill="#10b981" stroke="white" strokeWidth="2" />}
-                    {showLabel && <text x={x} y={HEIGHT - 14} textAnchor="middle" fontSize="11" fill="#94a3b8">{point.label}</text>}
-                  </g>
-                )
-              })}
-            </svg>
+    <section className="glass-card glass-shimmer overflow-hidden rounded-[24px]">
+      <div className="px-5 pt-5 pb-4 sm:px-6">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-[var(--text-tertiary)]">
+              {hovered ? hovered.label : "Pergerakan Saldo"}
+            </p>
+            <p className={`mt-1 text-2xl font-bold tracking-tight sm:text-3xl font-balance ${
+              hovered
+                ? isPositiveBalance ? "text-[var(--positive)]" : "text-[var(--negative)]"
+                : "text-[var(--text-primary)]"
+            }`}>
+              {hovered ? fmtFull(hovered.balance) : (sampled.length ? fmtFull(sampled[sampled.length - 1].balance) : "—")}
+            </p>
+            <p className="mt-0.5 text-xs text-[var(--text-tertiary)]">
+              {hovered ? "Saldo kumulatif" : "Saldo terkini"}
+            </p>
           </div>
-          <div className="mt-2 min-h-[68px] rounded-2xl border border-slate-100 bg-slate-50/80 px-4 py-3">
-            {selected ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-500">{selected.label}</p>
-                  <p className="mt-1 text-base font-bold text-emerald-700">{formatCurrency(selected.balance)}</p>
-                </div>
-                <div className="text-right">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Saldo kumulatif</p>
-                  <p className={"mt-1 text-base font-bold " + (selected.balance >= 0 ? "text-slate-900" : "text-rose-600")}>
-                    {selected.balance < 0 ? "−" : ""}{formatCurrency(Math.abs(selected.balance))}
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <p className="flex min-h-[42px] items-center text-xs text-slate-400">Ketuk atau arahkan kursor ke titik grafik untuk melihat saldo pada tanggal tersebut.</p>
+          <FilterChips chips={FILTERS} value={range} onChange={v => { setRange(v); setHoverIdx(null) }} />
+        </div>
+      </div>
+
+      {/* Chart */}
+      <div className="px-2 pb-4 sm:px-3">
+        {sampled.length > 1 ? (
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${W} ${H}`}
+            className="block h-auto w-full touch-none select-none overflow-visible"
+            onPointerMove={handlePointerMove}
+            onPointerLeave={() => setHoverIdx(null)}
+          >
+            <defs>
+              <linearGradient id="lgBalance" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%"   stopColor="var(--positive)" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="var(--positive)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+
+            {/* Grid lines */}
+            {[0, 1, 2, 3].map(tick => {
+              const v = chartMin + (chartRange / 3) * tick
+              const y = PAD.top + CH - ((v - chartMin) / chartRange) * CH
+              return (
+                <line key={tick} x1={PAD.left} x2={W - PAD.right} y1={y} y2={y}
+                  stroke="var(--border-subtle)" strokeDasharray="4 6" />
+              )
+            })}
+
+            {/* Area fill */}
+            {areaPath && <path d={areaPath} fill="url(#lgBalance)" />}
+
+            {/* Line */}
+            <path d={linePath} fill="none" stroke="var(--positive)" strokeWidth="2.5"
+              strokeLinecap="round" strokeLinejoin="round" />
+
+            {/* X-axis labels */}
+            {(() => {
+              const count = Math.min(5, points.length)
+              const step  = Math.floor((points.length - 1) / (count - 1)) || 1
+              return Array.from({ length: count }, (_, i) => Math.min(i * step, points.length - 1))
+                .map(i => {
+                  const p = points[i]
+                  const lbl = new Date(`${p.date}T12:00:00Z`).toLocaleDateString("id-ID", { day: "numeric", month: "short" })
+                  return (
+                    <text key={p.date} x={p.x} y={H - 4} textAnchor="middle"
+                      fontSize="11" fill="var(--text-tertiary)" fontFamily="inherit">
+                      {lbl}
+                    </text>
+                  )
+                })
+            })()}
+
+            {/* Hover crosshair */}
+            {hovered && (
+              <g>
+                <line x1={hovered.x} x2={hovered.x} y1={PAD.top} y2={PAD.top + CH}
+                  stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="3 4" />
+                <circle cx={hovered.x} cy={hovered.y} r="5"
+                  fill="var(--positive)" stroke="var(--bg-base)" strokeWidth="2.5" />
+                <circle cx={hovered.x} cy={hovered.y} r="9"
+                  fill="var(--positive)" fillOpacity="0.2" />
+              </g>
             )}
+          </svg>
+        ) : (
+          <div className="flex h-40 items-center justify-center rounded-[20px] bg-[var(--glass-bg-subtle)]">
+            <p className="text-sm text-[var(--text-tertiary)]">
+              {!sampled.length ? "Belum ada data transaksi" : "Tambah lebih banyak transaksi untuk melihat grafik"}
+            </p>
           </div>
-        </>
-      ) : (
-        <div className="flex h-64 items-center justify-center rounded-2xl bg-slate-50 text-sm text-slate-400">
-          Belum ada transaksi untuk menampilkan riwayat saldo.
-        </div>
-      )}
+        )}
+      </div>
     </section>
   )
 }

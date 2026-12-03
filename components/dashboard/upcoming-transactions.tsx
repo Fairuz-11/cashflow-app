@@ -2,122 +2,100 @@
 
 import { useState } from "react"
 import { TransactionData } from "@/types/transaction"
+import { cn } from "@/lib/cn"
 
 interface UpcomingTransactionsProps {
   transactions: TransactionData[]
 }
 
-const ITEMS_PER_PAGE = 5
+const PER_PAGE = 5
+
+function fmt(n: number) {
+  return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
+}
+
+function fmtDate(d: Date) {
+  return new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric" }).format(new Date(d))
+}
 
 export function UpcomingTransactions({ transactions }: UpcomingTransactionsProps) {
-  const [currentPage, setCurrentPage] = useState(1)
-  const fmt = (n: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
-
-  const totalPages = Math.ceil(transactions.length / ITEMS_PER_PAGE)
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE
-  const endIndex = startIndex + ITEMS_PER_PAGE
-  const paginatedTransactions = transactions.slice(startIndex, endIndex)
-
-  const handlePrevPage = () => {
-    if (currentPage > 1) setCurrentPage(currentPage - 1)
-  }
-
-  const handleNextPage = () => {
-    if (currentPage < totalPages) setCurrentPage(currentPage + 1)
-  }
+  const [page, setPage] = useState(1)
+  const totalPages = Math.ceil(transactions.length / PER_PAGE)
+  const paginated  = transactions.slice((page - 1) * PER_PAGE, page * PER_PAGE)
 
   return (
-    <section className="min-w-0 rounded-[1.75rem] border border-slate-200/80 bg-white p-4 shadow-sm shadow-slate-200/40 sm:p-6">
-      <div className="mb-5 flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">History</p>
-          <h3 className="mt-1 text-lg font-bold tracking-tight text-slate-900">Recent transactions</h3>
-        </div>
-        <span className="shrink-0 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">{transactions.length} total</span>
+    <section className="glass-card glass-shimmer overflow-hidden rounded-[24px]">
+      {/* Header */}
+      <div className="flex items-center justify-between px-5 py-4 sm:px-6 border-b border-[var(--border-subtle)]">
+        <p className="text-sm font-semibold text-[var(--text-primary)]">Transaksi Terbaru</p>
+        <span className="rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--text-tertiary)]"
+          style={{ background: "var(--glass-bg-strong)", border: "1px solid var(--border-subtle)" }}>
+          {transactions.length} total
+        </span>
       </div>
 
-      <div className="divide-y divide-slate-100">
-        {paginatedTransactions.length > 0 ? (
-          paginatedTransactions.map((transaction) => (
-            <div key={transaction.id} className="flex items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className={"flex h-10 w-10 shrink-0 items-center justify-center rounded-xl " + (
-                  transaction.type === "income" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-                )}>
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                    {transaction.type === "income"
-                      ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                      : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />}
+      {/* List */}
+      <div className="divide-y divide-[var(--border-subtle)]">
+        {paginated.length > 0 ? (
+          paginated.map(tx => {
+            const isIncome = tx.type === "income"
+            return (
+              <div key={tx.id}
+                className="flex items-center gap-3 px-5 py-3.5 sm:px-6 hover:bg-[var(--glass-bg-subtle)] transition-colors">
+                {/* Avatar */}
+                <div
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                  style={{ background: isIncome ? "var(--positive-subtle)" : "var(--negative-subtle)" }}
+                >
+                  <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                    style={{ color: isIncome ? "var(--positive)" : "var(--negative)" }}>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5}
+                      d={isIncome ? "M5 10l7-7m0 0l7 7m-7-7v18" : "M19 14l-7 7m0 0l-7-7m7 7V3"} />
                   </svg>
                 </div>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-slate-800">{transaction.description}</p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {new Date(transaction.transactionDate).toLocaleDateString("id-ID", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })}
-                  </p>
+
+                {/* Info */}
+                <div className="flex-1 min-w-0">
+                  <p className="truncate text-sm font-medium text-[var(--text-primary)]">{tx.description}</p>
+                  <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">{fmtDate(tx.transactionDate)}</p>
                 </div>
+
+                {/* Amount */}
+                <p className={cn(
+                  "shrink-0 text-sm font-bold font-balance",
+                  isIncome ? "text-[var(--positive)]" : "text-[var(--negative)]"
+                )}>
+                  {isIncome ? "+" : "−"}{fmt(tx.amount)}
+                </p>
               </div>
-              <span className={"break-long-content shrink-0 text-right text-sm font-bold " + (
-                transaction.type === "income" ? "text-emerald-700" : "text-rose-600"
-              )}>
-                {transaction.type === "income" ? "+" : "-"}{fmt(transaction.amount)}
-              </span>
-            </div>
-          ))
+            )
+          })
         ) : (
-          <div className="py-10 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-              <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+          <div className="flex flex-col items-center justify-center py-12 gap-2">
+            <div className="flex h-12 w-12 items-center justify-center rounded-[18px]"
+              style={{ background: "var(--glass-bg-strong)" }}>
+              <svg className="h-6 w-6 text-[var(--text-tertiary)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+                  d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
               </svg>
             </div>
-            <p className="text-sm font-semibold text-slate-700">Belum ada transaksi</p>
-            <p className="mt-1 text-xs text-slate-400">Transaksi terbaru akan muncul di sini.</p>
+            <p className="text-sm font-medium text-[var(--text-secondary)]">Belum ada transaksi</p>
           </div>
         )}
       </div>
 
+      {/* Pagination */}
       {totalPages > 1 && (
-        <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-slate-400">
-            Showing {startIndex + 1}–{Math.min(endIndex, transactions.length)} of {transactions.length}
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handlePrevPage}
-              disabled={currentPage === 1}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Previous
-            </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-              <button
-                key={page}
-                type="button"
-                onClick={() => setCurrentPage(page)}
-                aria-current={currentPage === page ? "page" : undefined}
-                aria-label={"Go to page " + page}
-                className={"h-8 min-w-8 rounded-lg px-2 text-xs font-bold transition-colors " + (
-                  currentPage === page ? "bg-emerald-600 text-white shadow-sm shadow-emerald-600/20" : "text-slate-500 hover:bg-slate-100"
-                )}
-              >
-                {page}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={handleNextPage}
-              disabled={currentPage === totalPages}
-              className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-5 py-3.5 sm:px-6">
+          <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
+            className="text-xs font-medium text-[var(--text-secondary)] disabled:opacity-30 hover:text-[var(--text-primary)] transition-colors press-effect">
+            ← Sebelumnya
+          </button>
+          <span className="text-xs text-[var(--text-tertiary)]">{page} / {totalPages}</span>
+          <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
+            className="text-xs font-medium text-[var(--text-secondary)] disabled:opacity-30 hover:text-[var(--text-primary)] transition-colors press-effect">
+            Berikutnya →
+          </button>
         </div>
       )}
     </section>
