@@ -16,6 +16,7 @@ export * from "./filter-chips"
 export * from "./empty-state"
 export * from "./confirm-modal"
 export * from "./page-header"
+export * from "./theme-toggle"
 
 /* ── Legacy components (backward compat) ── */
 export * from "./button"
