@@ -1,20 +1,19 @@
 "use client"
 
 import { useState, FormEvent } from "react"
-import { Modal } from "@/components/ui/modal"
-import { Input } from "@/components/ui/input"
-import { Button } from "@/components/ui/button"
-import { LoadingButton } from "@/components/ui/loading"
+import { GlassModal } from "@/components/ui/glass-modal"
+import { GlassInput, CurrencyInput, DateInput } from "@/components/ui/glass-input"
+import { GlassButton } from "@/components/ui/glass-button"
 import { WalletSelector } from "@/components/wallet/wallet-selector"
 import { createTransaction, updateTransaction } from "@/lib/actions/transaction"
-import { TransactionData } from "@/types/transaction"
+import type { TransactionData } from "@/types/transaction"
 
 interface TransactionFormModalProps {
-  isOpen: boolean
-  onClose: () => void
-  type: "income" | "expense"
+  isOpen:       boolean
+  onClose:      () => void
+  type:         "income" | "expense"
   transaction?: TransactionData | null
-  onSuccess: () => void
+  onSuccess:    () => void
 }
 
 export function TransactionFormModal({
@@ -24,140 +23,152 @@ export function TransactionFormModal({
   transaction,
   onSuccess,
 }: TransactionFormModalProps) {
-  const [description,      setDescription]      = useState(transaction?.description ?? "")
-  const [amount,           setAmount]            = useState(transaction ? transaction.amount.toString() : "")
-  const [transactionDate,  setTransactionDate]   = useState(
+  const isEdit = !!transaction
+
+  const [description, setDescription] = useState(transaction?.description ?? "")
+  const [amountRaw,   setAmountRaw]   = useState(
+    transaction ? String(transaction.amount) : ""
+  )
+  const [amountDisplay, setAmountDisplay] = useState(
+    transaction ? transaction.amount.toLocaleString("id-ID") : ""
+  )
+  const [date, setDate] = useState(
     transaction
       ? new Date(transaction.transactionDate).toISOString().split("T")[0]
       : new Date().toISOString().split("T")[0]
   )
-  const [walletId,         setWalletId]          = useState<string | null>(
-    transaction?.walletId ?? null
-  )
-  const [error,            setError]             = useState("")
-  const [isLoading,        setIsLoading]         = useState(false)
+  const [walletId, setWalletId] = useState<string | null>(transaction?.walletId ?? null)
+  const [error,    setError]    = useState("")
+  const [loading,  setLoading]  = useState(false)
 
-  const isEdit = !!transaction
+  const isIncome = type === "income"
+  const title    = isEdit
+    ? `Edit ${isIncome ? "Pemasukan" : "Pengeluaran"}`
+    : `Tambah ${isIncome ? "Pemasukan" : "Pengeluaran"}`
+
+  const handleAmountChange = (raw: string, display: string) => {
+    setAmountRaw(raw)
+    setAmountDisplay(display)
+  }
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setError("")
 
-    if (!description.trim()) {
-      setError("Keterangan tidak boleh kosong")
-      return
-    }
+    if (!description.trim()) { setError("Keterangan tidak boleh kosong"); return }
+    const amount = parseFloat(amountRaw)
+    if (isNaN(amount) || amount <= 0) { setError("Nominal harus lebih dari 0"); return }
+    if (!date) { setError("Tanggal harus diisi"); return }
 
-    const amountNum = parseFloat(amount)
-    if (isNaN(amountNum) || amountNum <= 0) {
-      setError("Nominal harus lebih dari 0")
-      return
-    }
-
-    if (!transactionDate) {
-      setError("Tanggal harus diisi")
-      return
-    }
-
-    setIsLoading(true)
-
+    setLoading(true)
     try {
-      const data = {
+      const payload = {
         type,
         description: description.trim(),
-        amount: amountNum,
-        transactionDate: new Date(transactionDate),
+        amount,
+        transactionDate: new Date(date),
         walletId: walletId ?? null,
       }
-
       const result = isEdit && transaction
-        ? await updateTransaction(transaction.id, data)
-        : await createTransaction(data)
+        ? await updateTransaction(transaction.id, payload)
+        : await createTransaction(payload)
 
-      if (result.success) {
-        onSuccess()
-        onClose()
-      } else {
-        setError(result.error || "Terjadi kesalahan")
-      }
+      if (result.success) { onSuccess(); onClose() }
+      else setError(result.error || "Terjadi kesalahan")
     } catch {
       setError("Terjadi kesalahan. Silakan coba lagi.")
     } finally {
-      setIsLoading(false)
+      setLoading(false)
     }
   }
 
-  const title = isEdit
-    ? `Edit ${type === "income" ? "Pemasukan" : "Pengeluaran"}`
-    : `Tambah ${type === "income" ? "Pemasukan" : "Pengeluaran"}`
-
   return (
-    <Modal
+    <GlassModal
       isOpen={isOpen}
       onClose={onClose}
       title={title}
+      size="sm"
       footer={
-        <>
-          <Button className="min-h-11 flex-1 sm:flex-none" variant="secondary" onClick={onClose} disabled={isLoading}>
+        <div className="flex gap-2.5">
+          <GlassButton variant="glass" size="md" fullWidth onClick={onClose} disabled={loading}>
             Batal
-          </Button>
-          <Button className="min-h-11 flex-1 sm:flex-none" type="submit" form="transaction-form" disabled={isLoading}>
-            {isLoading ? (
-              <span className="flex items-center gap-2">
-                <LoadingButton />
-                Menyimpan...
-              </span>
-            ) : "Simpan"}
-          </Button>
-        </>
+          </GlassButton>
+          <GlassButton
+            variant="primary"
+            size="md"
+            fullWidth
+            type="submit"
+            form="tx-form"
+            loading={loading}
+          >
+            {isEdit ? "Simpan Perubahan" : "Simpan"}
+          </GlassButton>
+        </div>
       }
     >
-      <form id="transaction-form" onSubmit={handleSubmit} className="space-y-5">
+      <form id="tx-form" onSubmit={handleSubmit} className="space-y-4 py-1">
+        {/* Error */}
         {error && (
-          <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
-            <p className="text-sm text-red-600">{error}</p>
+          <div className="rounded-[12px] border border-[color-mix(in_srgb,var(--negative)_30%,transparent)] bg-[var(--negative-subtle)] px-3.5 py-2.5">
+            <p className="text-sm text-[var(--negative)]">{error}</p>
           </div>
         )}
 
-        <Input
-          type="date"
+        {/* Type indicator */}
+        <div className="flex items-center gap-2 rounded-[12px] px-3.5 py-2.5"
+          style={{
+            background: isIncome ? "var(--positive-subtle)" : "var(--negative-subtle)",
+            border: `1px solid ${isIncome ? "color-mix(in srgb, var(--positive) 25%, transparent)" : "color-mix(in srgb, var(--negative) 25%, transparent)"}`,
+          }}>
+          <div className="flex h-6 w-6 items-center justify-center rounded-full"
+            style={{ background: isIncome ? "var(--positive)" : "var(--negative)" }}>
+            <svg className="h-3.5 w-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5}
+                d={isIncome ? "M5 10l7-7m0 0l7 7m-7-7v18" : "M19 14l-7 7m0 0l-7-7m7 7V3"} />
+            </svg>
+          </div>
+          <p className="text-sm font-semibold" style={{ color: isIncome ? "var(--positive)" : "var(--negative)" }}>
+            {isIncome ? "Pemasukan" : "Pengeluaran"}
+          </p>
+        </div>
+
+        {/* Date */}
+        <DateInput
           label="Tanggal"
-          value={transactionDate}
-          onChange={(e) => setTransactionDate(e.target.value)}
+          value={date}
+          onChange={e => setDate(e.target.value)}
           required
-          disabled={isLoading}
+          disabled={loading}
         />
 
-        <Input
-          type="text"
+        {/* Description */}
+        <GlassInput
           label="Keterangan"
-          placeholder="Contoh: Gaji bulan ini"
+          type="text"
+          placeholder="cth. Gaji bulan ini"
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
+          onChange={e => setDescription(e.target.value)}
           required
-          disabled={isLoading}
+          disabled={loading}
         />
 
-        <Input
-          type="number"
+        {/* Amount */}
+        <CurrencyInput
           label="Nominal"
+          value={amountDisplay}
+          onChange={handleAmountChange}
           placeholder="0"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          required
-          min="0"
-          step="0.01"
-          disabled={isLoading}
+          disabled={loading}
         />
 
-        {/* Wallet selector — opsional, hanya tampil jika ada wallet */}
+        {/* Wallet selector */}
         <WalletSelector
           value={walletId}
           onChange={setWalletId}
           type={type}
-          disabled={isLoading}
+          disabled={loading}
         />
       </form>
-    </Modal>
+    </GlassModal>
   )
 }

@@ -3,78 +3,50 @@
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { DashboardLayout } from "@/components/layout/dashboard-layout"
 import { TransactionFormModal } from "@/components/transactions/transaction-form-modal"
-import { deleteTransaction } from "@/lib/actions/transaction"
-import { TransactionData } from "@/types/transaction"
-import { ExpenseAreaChart } from "@/components/expense/expense-area-chart"
+import { ConfirmModal } from "@/components/ui/confirm-modal"
+import { PageHeader } from "@/components/ui/page-header"
+import { GlassButton } from "@/components/ui/glass-button"
+import { FilterChips } from "@/components/ui/filter-chips"
 import { ExportModal } from "@/components/ui/export-modal"
+import { ExpenseAreaChart } from "@/components/expense/expense-area-chart"
 import { TransactionSearchBar, HighlightText } from "@/components/transactions/transaction-search-bar"
 import { useTransactionSearch } from "@/lib/hooks/use-transaction-search"
+import { deleteTransaction } from "@/lib/actions/transaction"
+import { DeltaBadge } from "@/components/ui/badge"
+import type { TransactionData } from "@/types/transaction"
 import { useRouter } from "next/navigation"
 
-const ITEMS_PER_PAGE = 20
+const PER_PAGE = 20
 type TimeFilter = "all" | "today" | "week" | "month"
 
-// ─── Formatters ───────────────────────────────────────────────────
+const TIME_FILTERS: { value: TimeFilter; label: string }[] = [
+  { value: "all",   label: "Semua"    },
+  { value: "today", label: "Hari ini" },
+  { value: "week",  label: "7 hari"   },
+  { value: "month", label: "30 hari"  },
+]
+
 function fmt(n: number) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(n)
 }
-
 function fmtCompact(n: number) {
   if (n >= 1_000_000_000) return "Rp\u00a0" + (n / 1_000_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + "\u00a0M"
   if (n >= 1_000_000)     return "Rp\u00a0" + (n / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 1 }) + "\u00a0jt"
   if (n >= 1_000)         return "Rp\u00a0" + (n / 1_000).toLocaleString("id-ID", { maximumFractionDigits: 0 }) + "\u00a0rb"
   return fmt(n)
 }
-
 function fmtDate(d: Date) {
   return new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short", year: "numeric" }).format(new Date(d))
 }
-
 function fmtGroup(d: Date): string {
-  const date = new Date(d)
-  const today = new Date()
-  const yesterday = new Date()
+  const date = new Date(d), today = new Date(), yesterday = new Date()
   yesterday.setDate(today.getDate() - 1)
-  const same = (a: Date, b: Date) =>
-    a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()
+  const same = (a: Date, b: Date) => a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear()
   if (same(date, today)) return "Hari ini"
   if (same(date, yesterday)) return "Kemarin"
   return new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long" }).format(date)
 }
 
-// ─── Delete Modal ─────────────────────────────────────────────────
-function DeleteModal({ t, onConfirm, onCancel, isDeleting }: {
-  t: TransactionData; onConfirm: () => void; onCancel: () => void; isDeleting: boolean
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={!isDeleting ? onCancel : undefined} />
-      <div className="relative w-full bg-white rounded-t-2xl sm:rounded-2xl sm:max-w-xs px-5 py-6">
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-200 sm:hidden" />
-        <p className="text-sm font-semibold text-slate-900 mb-1">Hapus pengeluaran?</p>
-        <p className="text-xs text-slate-400 mb-4">Tindakan ini tidak dapat dibatalkan.</p>
-        <div className="rounded-xl bg-slate-50 border border-slate-100 px-4 py-3 mb-4">
-          <p className="text-sm font-medium text-slate-700 truncate">{t.description}</p>
-          <p className="text-xs font-semibold text-slate-700 mt-0.5">−{fmt(t.amount)}</p>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={onCancel} disabled={isDeleting}
-            className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-40">
-            Batal
-          </button>
-          <button onClick={onConfirm} disabled={isDeleting}
-            className="flex-1 rounded-xl bg-red-500 py-2.5 text-sm font-semibold text-white hover:bg-red-600 transition-colors disabled:opacity-40 flex items-center justify-center gap-2">
-            {isDeleting
-              ? <><div className="h-4 w-4 rounded-full border-2 border-white border-t-transparent animate-spin" />Menghapus...</>
-              : "Hapus"}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ─── Spending Breakdown ───────────────────────────────────────────
 function SpendingBreakdown({ transactions }: { transactions: TransactionData[] }) {
   const items = useMemo(() => {
     const map = new Map<string, number>()
@@ -84,41 +56,35 @@ function SpendingBreakdown({ transactions }: { transactions: TransactionData[] }
     }
     const total = Array.from(map.values()).reduce((s, v) => s + v, 0)
     return Array.from(map.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([label, amount]) => ({
-        label,
-        amount,
-        pct: total > 0 ? Math.round((amount / total) * 100) : 0,
-      }))
+      .sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([label, amount]) => ({ label, amount, pct: total > 0 ? Math.round((amount / total) * 100) : 0 }))
   }, [transactions])
 
-  if (items.length === 0) return null
+  if (!items.length) return null
 
-  const colors = ["bg-red-500", "bg-red-400", "bg-red-300", "bg-red-200", "bg-red-100"]
+  const palette = ["var(--negative)", "#f87171", "#fca5a5", "#fecaca", "#fee2e2"]
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden"
-      style={{ boxShadow: "0 1px 4px 0 rgba(15,23,42,0.06)" }}>
-      <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 sm:px-6">
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Kategori Pengeluaran</p>
-        <p className="text-[11px] text-slate-400">{transactions.length} transaksi</p>
+    <div className="glass-card glass-shimmer overflow-hidden rounded-[24px]">
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5 sm:px-6">
+        <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">Kategori</p>
+        <span className="text-[11px] text-[var(--text-tertiary)]">{transactions.length} transaksi</span>
       </div>
       <div className="px-5 pt-4 pb-2 sm:px-6">
-        <div className="flex h-2 overflow-hidden rounded-full bg-slate-100">
+        <div className="flex h-2 overflow-hidden rounded-full" style={{ background: "var(--glass-bg-strong)" }}>
           {items.map((s, i) => (
-            <div key={s.label} className={`h-full transition-all duration-500 ${colors[i]}`}
-              style={{ width: `${s.pct}%` }} />
+            <div key={s.label} className="h-full transition-all duration-500"
+              style={{ width: `${s.pct}%`, backgroundColor: palette[i] }} />
           ))}
         </div>
       </div>
-      <div className="divide-y divide-slate-100 px-5 pb-3 sm:px-6">
+      <div className="divide-y divide-[var(--border-subtle)] px-5 pb-3 sm:px-6">
         {items.map((s, i) => (
           <div key={s.label} className="flex items-center gap-3 py-3">
-            <span className={`h-2 w-2 rounded-full shrink-0 ${colors[i]}`} />
-            <p className="flex-1 truncate text-sm text-slate-700">{s.label}</p>
-            <p className="text-xs text-slate-400 mr-3">{s.pct}%</p>
-            <p className="text-sm font-semibold text-slate-900">{fmtCompact(s.amount)}</p>
+            <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: palette[i] }} />
+            <p className="flex-1 truncate text-sm text-[var(--text-secondary)]">{s.label}</p>
+            <p className="text-xs text-[var(--text-tertiary)] mr-3">{s.pct}%</p>
+            <p className="text-sm font-semibold text-[var(--text-primary)] font-balance">{fmtCompact(s.amount)}</p>
           </div>
         ))}
       </div>
@@ -126,36 +92,28 @@ function SpendingBreakdown({ transactions }: { transactions: TransactionData[] }
   )
 }
 
-// ─── Page ─────────────────────────────────────────────────────────
 export default function ExpensePage() {
   const router = useRouter()
-  const [isModalOpen, setIsModalOpen]   = useState(false)
-  const [editTarget, setEditTarget]     = useState<TransactionData | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<TransactionData | null>(null)
-  const [deletingId, setDeletingId]     = useState<string | null>(null)
-  const [transactions, setTransactions] = useState<TransactionData[]>([])
-  const [isLoading, setIsLoading]       = useState(true)
-  const [userName, setUserName]         = useState<string | null>(null)
-  const [page, setPage]                 = useState(1)
-  const [filter, setFilter]             = useState<TimeFilter>("all")
-  const [isExportOpen, setIsExportOpen] = useState(false)
 
-  // ─── Search hook ─────────────────────────────────────────────────
-  const {
-    query: search,
-    setQuery: setSearch,
-    isSearching,
-    results: searchResults,
-    hasQuery,
-    clearSearch,
-    totalMatches,
-  } = useTransactionSearch(transactions, { debounceMs: 300 })
+  const [transactions,  setTransactions]  = useState<TransactionData[]>([])
+  const [isLoading,     setIsLoading]     = useState(true)
+  const [userName,      setUserName]      = useState<string | null>(null)
+  const [showForm,      setShowForm]      = useState(false)
+  const [editTarget,    setEditTarget]    = useState<TransactionData | null>(null)
+  const [deleteTarget,  setDeleteTarget]  = useState<TransactionData | null>(null)
+  const [deletingId,    setDeletingId]    = useState<string | null>(null)
+  const [showExport,    setShowExport]    = useState(false)
+  const [page,          setPage]          = useState(1)
+  const [filter,        setFilter]        = useState<TimeFilter>("all")
+
+  const { query: search, setQuery: setSearch, isSearching, results: searchResults,
+    hasQuery, clearSearch, totalMatches } = useTransactionSearch(transactions, { debounceMs: 300 })
 
   const fetchTransactions = useCallback(async () => {
     setIsLoading(true)
     try {
-      const res = await fetch(`/api/transactions?type=expense&t=${Date.now()}`)
-      if (res.ok) setTransactions(await res.json())
+      const r = await fetch(`/api/transactions?type=expense&t=${Date.now()}`)
+      if (r.ok) setTransactions(await r.json())
     } catch {}
     finally { setIsLoading(false) }
   }, [])
@@ -177,12 +135,9 @@ export default function ExpensePage() {
     return () => { cancelled = true }
   }, [])
 
-  const openAdd    = () => { setEditTarget(null); setIsModalOpen(true) }
-  const openEdit   = (t: TransactionData) => { setEditTarget(t); setIsModalOpen(true) }
-  const closeModal = () => { setIsModalOpen(false); setEditTarget(null) }
-  const handleSuccess = () => { fetchTransactions(); router.refresh() }
-
-  const exportCSV = () => setIsExportOpen(true)
+  const openAdd  = () => { setEditTarget(null); setShowForm(true) }
+  const openEdit = (t: TransactionData) => { setEditTarget(t); setShowForm(true) }
+  const onSuccess = () => { fetchTransactions(); router.refresh() }
 
   const handleDelete = async () => {
     if (!deleteTarget) return
@@ -193,37 +148,20 @@ export default function ExpensePage() {
     } finally { setDeletingId(null) }
   }
 
-  // ─── Derived stats ───────────────────────────────────────────────
   const totalAll = useMemo(() => transactions.reduce((s, t) => s + t.amount, 0), [transactions])
-
   const { thisMonth, thisMonthCount, lastMonth } = useMemo(() => {
     const now = new Date()
     const startThis = new Date(now.getFullYear(), now.getMonth(), 1)
     const startLast = new Date(now.getFullYear(), now.getMonth() - 1, 1)
     const endLast   = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59)
     const thisArr = transactions.filter(t => new Date(t.transactionDate) >= startThis)
-    const lastArr = transactions.filter(t => {
-      const d = new Date(t.transactionDate)
-      return d >= startLast && d <= endLast
-    })
-    return {
-      thisMonth:      thisArr.reduce((s, t) => s + t.amount, 0),
-      thisMonthCount: thisArr.length,
-      lastMonth:      lastArr.reduce((s, t) => s + t.amount, 0),
-    }
+    const lastArr = transactions.filter(t => { const d = new Date(t.transactionDate); return d >= startLast && d <= endLast })
+    return { thisMonth: thisArr.reduce((s, t) => s + t.amount, 0), thisMonthCount: thisArr.length, lastMonth: lastArr.reduce((s, t) => s + t.amount, 0) }
   }, [transactions])
+  const pctChange = lastMonth > 0 ? ((thisMonth - lastMonth) / lastMonth) * 100 : null
 
-  const monthPctChange = lastMonth > 0 ? ((thisMonth - lastMonth) / lastMonth) * 100 : null
-
-  // ─── Filtered list ───────────────────────────────────────────────
-  const baseList = useMemo(() =>
-    hasQuery ? searchResults.map(r => r.transaction) : transactions
-  , [hasQuery, searchResults, transactions])
-
-  const matchMap = useMemo(() => {
-    return new Map(searchResults.map(r => [r.transaction.id, r]))
-  }, [searchResults])
-
+  const baseList = useMemo(() => hasQuery ? searchResults.map(r => r.transaction) : transactions, [hasQuery, searchResults, transactions])
+  const matchMap = useMemo(() => new Map(searchResults.map(r => [r.transaction.id, r])), [searchResults])
   const filtered = useMemo(() => {
     let r = baseList
     if (filter !== "all") {
@@ -237,8 +175,9 @@ export default function ExpensePage() {
   }, [baseList, filter])
 
   const totalFiltered = useMemo(() => filtered.reduce((s, t) => s + t.amount, 0), [filtered])
-  const totalPages    = Math.ceil(filtered.length / ITEMS_PER_PAGE)
-  const paginated     = filtered.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE)
+  const totalPages    = Math.ceil(filtered.length / PER_PAGE)
+  const paginated     = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE)
+  const isFiltering   = hasQuery || filter !== "all"
 
   const grouped = useMemo(() => {
     const map = new Map<string, TransactionData[]>()
@@ -254,217 +193,172 @@ export default function ExpensePage() {
     }))
   }, [paginated])
 
-  const isFiltering = hasQuery || filter !== "all"
-
   return (
     <DashboardLayout userName={userName}>
-      <div className="mx-auto max-w-2xl space-y-5 pb-24 lg:max-w-none lg:pb-8">
+      <div className="space-y-5 pb-2 stagger-children animate-slide-up">
 
-        {/* ── Header ────────────────────────────────────────────── */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">Pengeluaran</p>
-            <h1 className="mt-0.5 text-xl font-bold text-slate-900 sm:text-2xl">Uang Keluar</h1>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={exportCSV}
-              disabled={transactions.length === 0}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-            >
-              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              <span>Export CSV</span>
-            </button>
-            <button onClick={openAdd}
-              className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-800 active:scale-95 transition-all">
-              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
-              </svg>
-              Tambah
-            </button>
-          </div>
-        </div>
-
-        {/* ── Hero Stats ────────────────────────────────────────── */}
-        <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white px-5 py-6 sm:px-7"
-          style={{ boxShadow: "0 1px 4px 0 rgba(15,23,42,0.06)" }}>
-          {/* Accent bar — merah untuk expense */}
-          <div className="absolute inset-x-0 top-0 h-0.5 rounded-t-2xl bg-red-500" />
-
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="text-xs font-medium text-slate-400">Pengeluaran bulan ini</p>
-              <p className="mt-1.5 break-all text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-                {fmt(thisMonth)}
-              </p>
-              <div className="mt-2 flex items-center gap-2.5">
-                <span className="text-xs text-slate-400">{thisMonthCount} transaksi</span>
-                {monthPctChange !== null && (
-                  <>
-                    <span className="h-3 w-px bg-slate-200" />
-                    {/* Untuk expense: naik = buruk (merah), turun = bagus (emerald) */}
-                    <span className={`inline-flex items-center gap-1 text-xs font-semibold ${
-                      monthPctChange > 0 ? "text-red-600" : "text-emerald-600"
-                    }`}>
-                      <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5}
-                          d={monthPctChange > 0 ? "M5 10l7-7m0 0l7 7m-7-7v18" : "M19 14l-7 7m0 0l-7-7m7 7V3"} />
-                      </svg>
-                      {Math.abs(monthPctChange).toFixed(1)}% vs bulan lalu
-                    </span>
-                  </>
-                )}
-              </div>
+        {/* Header */}
+        <PageHeader
+          eyebrow="Pengeluaran"
+          title="Uang Keluar"
+          action={
+            <div className="flex items-center gap-2">
+              <GlassButton variant="glass" size="sm" disabled={!transactions.length}
+                onClick={() => setShowExport(true)}
+                leftIcon={<svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>}>
+                Export
+              </GlassButton>
+              <GlassButton variant="primary" size="sm" onClick={openAdd}
+                leftIcon={<svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>}>
+                Tambah
+              </GlassButton>
             </div>
+          }
+        />
 
-            <div className="flex items-center gap-5 sm:gap-7">
+        {/* Hero stats */}
+        <div className="glass-card glass-shimmer overflow-hidden rounded-[24px] relative">
+          <div className="absolute inset-x-0 top-0 h-0.5 rounded-t-[24px]"
+            style={{ backgroundColor: "var(--negative)" }} />
+          <div className="px-5 py-6 sm:px-7">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="text-[11px] text-slate-400">Bulan lalu</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-700">{fmtCompact(lastMonth)}</p>
-              </div>
-              <div className="h-8 w-px bg-slate-100" />
-              <div>
-                <p className="text-[11px] text-slate-400">Total semua</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-700">{fmtCompact(totalAll)}</p>
-              </div>
-              <div className="h-8 w-px bg-slate-100" />
-              <div>
-                <p className="text-[11px] text-slate-400">Rata-rata</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-700">
-                  {fmtCompact(transactions.length > 0 ? totalAll / transactions.length : 0)}
+                <p className="text-xs font-medium text-[var(--text-tertiary)]">Pengeluaran bulan ini</p>
+                <p className="mt-1.5 text-balance-lg text-[var(--text-primary)] break-long-content">
+                  {fmt(thisMonth)}
                 </p>
+                <div className="mt-2 flex items-center gap-2.5 flex-wrap">
+                  <span className="text-xs text-[var(--text-tertiary)]">{thisMonthCount} transaksi</span>
+                  {pctChange !== null && (
+                    <>
+                      <div className="h-3 w-px bg-[var(--border)]" />
+                      {/* Expense: naik = buruk, turun = bagus — invert delta */}
+                      <DeltaBadge value={-pctChange} />
+                      <span className="text-xs text-[var(--text-tertiary)]">vs bulan lalu</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-5 sm:gap-7">
+                {[
+                  { label: "Bulan lalu", value: fmtCompact(lastMonth) },
+                  { label: "Total",      value: fmtCompact(totalAll)  },
+                  { label: "Rata-rata",  value: fmtCompact(transactions.length > 0 ? totalAll / transactions.length : 0) },
+                ].map((s, i, arr) => (
+                  <div key={s.label} className="flex items-center gap-5 sm:gap-7">
+                    <div>
+                      <p className="text-[11px] text-[var(--text-tertiary)]">{s.label}</p>
+                      <p className="mt-0.5 text-sm font-semibold text-[var(--text-primary)] font-balance">{s.value}</p>
+                    </div>
+                    {i < arr.length - 1 && <div className="h-8 w-px bg-[var(--border-subtle)]" />}
+                  </div>
+                ))}
               </div>
             </div>
           </div>
         </div>
 
-        {/* ── Desktop 2-col / Mobile stack ─────────────────────── */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_320px]">
-
-          {/* LEFT */}
-          <div className="space-y-5 min-w-0">
-
-            {/* Chart */}
+        {/* 2-col grid */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_300px]">
+          <div className="space-y-4 min-w-0">
             {isLoading ? (
-              <div className="animate-pulse rounded-2xl border border-slate-200 bg-white h-64" />
+              <div className="h-64 rounded-[24px] animate-pulse" style={{ background: "var(--glass-bg)" }} />
             ) : (
               <ExpenseAreaChart transactions={transactions} />
             )}
 
-            {/* Search + Filter */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <TransactionSearchBar
-                value={search}
-                onChange={v => { setSearch(v); setPage(1) }}
+                value={search} onChange={v => { setSearch(v); setPage(1) }}
                 onClear={() => { clearSearch(); setPage(1) }}
-                isSearching={isSearching}
-                totalMatches={totalMatches}
-                hasQuery={hasQuery}
-                placeholder="Cari nama, nominal, atau tanggal..."
-                accentColor="red"
+                isSearching={isSearching} totalMatches={totalMatches} hasQuery={hasQuery}
+                placeholder="Cari nama, nominal, atau tanggal..." accentColor="red"
               />
-              <div className="flex gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 shrink-0">
-                {(["all", "today", "week", "month"] as TimeFilter[]).map(v => {
-                  const labels: Record<TimeFilter, string> = { all: "Semua", today: "Hari ini", week: "7 hari", month: "30 hari" }
-                  return (
-                    <button key={v} onClick={() => { setFilter(v); setPage(1) }}
-                      className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                        filter === v ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
-                      }`}>
-                      {labels[v]}
-                    </button>
-                  )
-                })}
-              </div>
+              <FilterChips chips={TIME_FILTERS} value={filter} onChange={v => { setFilter(v); setPage(1) }} />
             </div>
 
-            {/* Transaction List */}
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
-              style={{ boxShadow: "0 1px 4px 0 rgba(15,23,42,0.06)" }}>
-
-              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {/* Transaction list */}
+            <div className="glass-card overflow-hidden rounded-[24px]">
+              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">
                   {isFiltering ? "Hasil pencarian" : "Riwayat"}
                 </p>
                 {filtered.length > 0 && (
                   <div className="flex items-center gap-2">
-                    {isFiltering && <span className="text-xs font-bold text-red-600">−{fmtCompact(totalFiltered)}</span>}
-                    <span className="text-[11px] text-slate-400">{filtered.length} transaksi</span>
+                    {isFiltering && <span className="text-xs font-bold text-[var(--negative)] font-balance">−{fmtCompact(totalFiltered)}</span>}
+                    <span className="text-[11px] text-[var(--text-tertiary)]">{filtered.length} transaksi</span>
                   </div>
                 )}
               </div>
 
               {isLoading ? (
-                <div className="divide-y divide-slate-100">
-                  {[1, 2, 3, 4].map(i => (
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  {[1,2,3,4].map(i => (
                     <div key={i} className="flex items-center gap-3 px-5 py-4 animate-pulse">
-                      <div className="h-8 w-8 rounded-full bg-slate-100 shrink-0" />
+                      <div className="h-9 w-9 rounded-[12px] shrink-0" style={{ background: "var(--glass-bg-strong)" }} />
                       <div className="flex-1 space-y-2">
-                        <div className="h-3 w-32 rounded bg-slate-100" />
-                        <div className="h-2.5 w-20 rounded bg-slate-100" />
+                        <div className="h-3 w-28 rounded-full" style={{ background: "var(--glass-bg-strong)" }} />
+                        <div className="h-2.5 w-16 rounded-full" style={{ background: "var(--glass-bg-subtle)" }} />
                       </div>
-                      <div className="h-3 w-16 rounded bg-slate-100" />
+                      <div className="h-3 w-14 rounded-full" style={{ background: "var(--glass-bg-strong)" }} />
                     </div>
                   ))}
                 </div>
-
               ) : filtered.length === 0 ? (
-                <div className="px-5 py-14 text-center">
-                  <p className="text-sm font-medium text-slate-500">
+                <div className="flex flex-col items-center justify-center px-5 py-14 gap-2 text-center">
+                  <p className="text-sm font-medium text-[var(--text-secondary)]">
                     {isFiltering ? "Tidak ada hasil" : "Belum ada pengeluaran"}
                   </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {isFiltering ? "Coba ubah kata kunci atau pilih filter lain" : "Ketuk tombol Tambah untuk mencatat pengeluaran pertama"}
+                  <p className="text-xs text-[var(--text-tertiary)]">
+                    {isFiltering ? "Coba ubah kata kunci atau filter" : "Ketuk Tambah untuk mencatat pengeluaran"}
                   </p>
                 </div>
-
               ) : (
                 <div>
                   {grouped.map((group, gi) => (
                     <div key={group.label}>
-                      <div className="flex items-center justify-between bg-slate-50 px-5 py-2 border-b border-slate-100">
-                        <p className="text-[11px] font-semibold text-slate-400">{group.label}</p>
-                        <p className="text-[11px] font-semibold text-red-600">−{fmtCompact(group.total)}</p>
+                      <div className="flex items-center justify-between px-5 py-2 border-b border-[var(--border-subtle)]"
+                        style={{ background: "var(--glass-bg-subtle)" }}>
+                        <p className="text-[11px] font-semibold text-[var(--text-tertiary)]">{group.label}</p>
+                        <p className="text-[11px] font-semibold text-[var(--negative)] font-balance">
+                          −{fmtCompact(group.total)}
+                        </p>
                       </div>
 
-                      <div className="divide-y divide-slate-100">
+                      <div className="divide-y divide-[var(--border-subtle)]">
                         {group.items.map(t => (
                           <div key={t.id}
-                            className="flex items-center gap-3 px-5 py-3.5 hover:bg-slate-50/70 transition-colors">
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50">
-                              <svg className="h-3.5 w-3.5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            className="flex items-center gap-3 px-5 py-3.5 hover:bg-[var(--glass-bg-subtle)] transition-colors">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                              style={{ background: "var(--negative-subtle)" }}>
+                              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                                style={{ color: "var(--negative)" }}>
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
                               </svg>
                             </div>
-
-                            <div className="min-w-0 flex-1">
-                              <p className="truncate text-sm font-medium text-slate-800">
+                            <div className="flex-1 min-w-0">
+                              <p className="truncate text-sm font-medium text-[var(--text-primary)]">
                                 <HighlightText
                                   text={t.description}
                                   indices={matchMap.get(t.id)?.matches.find(m => m.field === "description")?.indices ?? []}
                                   accentColor="red"
                                 />
                               </p>
-                              <p className="mt-0.5 text-xs text-slate-400">{fmtDate(t.transactionDate)}</p>
+                              <p className="mt-0.5 text-[11px] text-[var(--text-tertiary)]">{fmtDate(t.transactionDate)}</p>
                             </div>
-
-                            <p className="shrink-0 text-sm font-bold text-red-600">−{fmtCompact(t.amount)}</p>
-
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              <button onClick={() => openEdit(t)}
-                                className="rounded-lg p-1.5 text-slate-300 transition-colors hover:bg-slate-100 hover:text-slate-600"
-                                aria-label="Edit">
+                            <p className="shrink-0 text-sm font-bold text-[var(--negative)] font-balance">
+                              −{fmtCompact(t.amount)}
+                            </p>
+                            <div className="flex shrink-0 gap-0.5">
+                              <button onClick={() => openEdit(t)} aria-label="Edit"
+                                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--text-tertiary)] hover:bg-[var(--glass-bg-strong)] hover:text-[var(--text-primary)] transition-colors">
                                 <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                                     d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                                 </svg>
                               </button>
-                              <button onClick={() => setDeleteTarget(t)}
-                                className="rounded-lg p-1.5 text-slate-300 transition-colors hover:bg-red-50 hover:text-red-500"
-                                aria-label="Hapus">
+                              <button onClick={() => setDeleteTarget(t)} aria-label="Hapus"
+                                className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--text-tertiary)] hover:bg-[var(--negative-subtle)] hover:text-[var(--negative)] transition-colors">
                                 <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                                     d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -474,26 +368,20 @@ export default function ExpensePage() {
                           </div>
                         ))}
                       </div>
-                      {gi < grouped.length - 1 && <div className="h-px bg-slate-100" />}
+                      {gi < grouped.length - 1 && <div className="h-px bg-[var(--border-subtle)]" />}
                     </div>
                   ))}
 
                   {totalPages > 1 && (
-                    <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3.5">
-                      <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                        className="flex items-center gap-1 text-xs font-medium text-slate-500 disabled:opacity-30 hover:text-slate-800 transition-colors">
-                        <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                        </svg>
-                        Sebelumnya
+                    <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-5 py-3.5">
+                      <button onClick={() => setPage(p => Math.max(1, p-1))} disabled={page === 1}
+                        className="text-xs font-medium text-[var(--text-secondary)] disabled:opacity-30 hover:text-[var(--text-primary)] transition-colors press-effect">
+                        ← Sebelumnya
                       </button>
-                      <span className="text-xs text-slate-400">{page} / {totalPages}</span>
-                      <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                        className="flex items-center gap-1 text-xs font-medium text-slate-500 disabled:opacity-30 hover:text-slate-800 transition-colors">
-                        Berikutnya
-                        <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                        </svg>
+                      <span className="text-xs text-[var(--text-tertiary)]">{page} / {totalPages}</span>
+                      <button onClick={() => setPage(p => Math.min(totalPages, p+1))} disabled={page === totalPages}
+                        className="text-xs font-medium text-[var(--text-secondary)] disabled:opacity-30 hover:text-[var(--text-primary)] transition-colors press-effect">
+                        Berikutnya →
                       </button>
                     </div>
                   )}
@@ -502,42 +390,40 @@ export default function ExpensePage() {
             </div>
           </div>
 
-          {/* RIGHT — Spending breakdown */}
-          <div className="space-y-5">
-            {!isLoading && transactions.length > 0 && (
-              <SpendingBreakdown transactions={transactions} />
-            )}
-            {isLoading && (
-              <div className="animate-pulse rounded-2xl border border-slate-200 bg-white h-48" />
-            )}
+          <div className="space-y-4">
+            {!isLoading && transactions.length > 0 && <SpendingBreakdown transactions={transactions} />}
+            {isLoading && <div className="h-48 rounded-[24px] animate-pulse" style={{ background: "var(--glass-bg)" }} />}
           </div>
         </div>
       </div>
 
-      {isExportOpen && (
-        <ExportModal
-          transactions={transactions}
-          type="expense"
-          onClose={() => setIsExportOpen(false)}
-        />
+      {showExport && (
+        <ExportModal transactions={transactions} type="expense" onClose={() => setShowExport(false)} />
       )}
 
-      {deleteTarget && (
-        <DeleteModal
-          t={deleteTarget}
-          onConfirm={handleDelete}
-          onCancel={() => setDeleteTarget(null)}
-          isDeleting={deletingId === deleteTarget.id}
-        />
-      )}
+      <ConfirmModal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="Hapus pengeluaran?"
+        description="Tindakan ini tidak dapat dibatalkan."
+        confirmLabel="Hapus"
+        isLoading={deletingId === deleteTarget?.id}
+        preview={deleteTarget && (
+          <div className="space-y-0.5">
+            <p className="text-sm font-medium text-[var(--text-primary)] truncate">{deleteTarget.description}</p>
+            <p className="text-sm font-bold text-[var(--negative)] font-balance">−{fmt(deleteTarget.amount)}</p>
+          </div>
+        )}
+      />
 
       <TransactionFormModal
-        key={`${isModalOpen}-${editTarget?.id ?? "new"}`}
-        isOpen={isModalOpen}
-        onClose={closeModal}
+        key={`${showForm}-${editTarget?.id ?? "new"}`}
+        isOpen={showForm}
+        onClose={() => { setShowForm(false); setEditTarget(null) }}
         type="expense"
         transaction={editTarget}
-        onSuccess={handleSuccess}
+        onSuccess={onSuccess}
       />
     </DashboardLayout>
   )
