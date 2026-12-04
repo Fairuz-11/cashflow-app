@@ -1,13 +1,13 @@
+/**
+ * ActivityFilter — thin wrapper di atas FilterChips.
+ * Dipertahankan untuk backward compat komponen lama yang masih import ini.
+ */
 "use client"
 
+import { FilterChips } from "@/components/ui/filter-chips"
 import type { WalletActivityType } from "@/types/wallet"
 
 type FilterValue = WalletActivityType | "all"
-
-interface ActivityFilterProps {
-  value:    FilterValue
-  onChange: (v: FilterValue) => void
-}
 
 const FILTERS: { value: FilterValue; label: string }[] = [
   { value: "all",               label: "Semua"       },
@@ -19,22 +19,11 @@ const FILTERS: { value: FilterValue; label: string }[] = [
   { value: "adjustment",        label: "Penyesuaian" },
 ]
 
+interface ActivityFilterProps {
+  value:    FilterValue
+  onChange: (v: FilterValue) => void
+}
+
 export function ActivityFilter({ value, onChange }: ActivityFilterProps) {
-  return (
-    <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
-      {FILTERS.map(f => (
-        <button
-          key={f.value}
-          onClick={() => onChange(f.value)}
-          className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors shrink-0 ${
-            value === f.value
-              ? "bg-slate-900 text-white"
-              : "border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
-          }`}
-        >
-          {f.label}
-        </button>
-      ))}
-    </div>
-  )
+  return <FilterChips chips={FILTERS} value={value} onChange={onChange} />
 }
