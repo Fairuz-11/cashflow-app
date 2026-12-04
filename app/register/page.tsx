@@ -3,21 +3,21 @@
 import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 
-/* ─── Page ───────────────────────────────────────────────────── */
 export default function RegisterPage() {
   const router = useRouter()
+  useEffect(() => { router.replace("/login") }, [router])
 
-  useEffect(() => {
-    // Redirect ke login - registrasi dinonaktifkan
-    router.replace("/login")
-  }, [router])
-
-  // Loading state saat redirect
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="text-center">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-        <p className="text-sm text-gray-500">Mengalihkan ke halaman login...</p>
+    <div
+      className="flex min-h-dvh items-center justify-center"
+      style={{ background: "var(--bg-base)" }}
+    >
+      <div className="text-center space-y-3">
+        <div
+          className="w-12 h-12 rounded-full border-4 border-t-transparent animate-spin mx-auto"
+          style={{ borderColor: "var(--border) var(--border) var(--border) var(--accent)" }}
+        />
+        <p className="text-sm text-[var(--text-tertiary)]">Mengalihkan ke halaman login...</p>
       </div>
     </div>
   )
