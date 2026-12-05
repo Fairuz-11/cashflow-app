@@ -17,21 +17,20 @@ export async function GET(request: Request) {
 
     const transactions = await prisma.transaction.findMany({
       where,
-      orderBy: {
-        transactionDate: "desc",
-      },
+      orderBy: { transactionDate: "desc" },
     })
 
-    const formattedTransactions = transactions.map((t) => ({
+    const formatted = transactions.map(t => ({
       ...t,
-      amount: Number(t.amount),
+      amount:   Number(t.amount),
+      // Pastikan walletId selalu ada di response (null jika tidak ada)
+      walletId: t.walletId ?? null,
     }))
 
-    return NextResponse.json(formattedTransactions, {
+    return NextResponse.json(formatted, {
       headers: {
-        'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=60',
-        'CDN-Cache-Control': 'public, s-maxage=60',
-        'Vercel-CDN-Cache-Control': 'public, s-maxage=3600',
+        // Data keuangan — cache pendek, jangan stale terlalu lama
+        "Cache-Control": "private, no-cache, must-revalidate",
       },
     })
   } catch (error) {
