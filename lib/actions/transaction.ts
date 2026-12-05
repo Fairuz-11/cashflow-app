@@ -8,8 +8,6 @@ import { z } from "zod"
 import { TransactionData } from "@/types/transaction"
 import { transactionSchema } from "@/lib/validations/transaction"
 import { cache } from "react"
-// FIX: static import — dynamic import bisa gagal di edge runtime Vercel
-import { computeWalletBalance } from "@/lib/wallet-utils"
 
 // ─── Helper ───────────────────────────────────────────────────────
 

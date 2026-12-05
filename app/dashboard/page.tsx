@@ -8,11 +8,12 @@ import { SpendingCategoryChart } from "@/components/dashboard/spending-category-
 import { AIInsights } from "@/components/dashboard/ai-insights"
 import { UpcomingTransactions } from "@/components/dashboard/upcoming-transactions"
 import { StatsCards } from "@/components/dashboard/stats-cards"
+import { WalletSummaryCard } from "@/components/dashboard/wallet-summary-card"
 import { Suspense } from "react"
 
 export const revalidate = 30
 
-/* ── Async sections ────────────────────────────────────────────── */
+/* ── Async streaming sections ──────────────────────────────────── */
 async function ChartsSection() {
   const [balanceData, summary] = await Promise.all([
     getBalanceTimeline(),
@@ -51,7 +52,7 @@ function RecentSkeleton() {
     <div className="rounded-[24px] animate-pulse overflow-hidden"
       style={{ background: "var(--glass-bg)", border: "1px solid var(--border-subtle)" }}>
       <div className="h-14 border-b" style={{ borderColor: "var(--border-subtle)" }} />
-      {[1,2,3,4].map(i => (
+      {[1, 2, 3, 4].map(i => (
         <div key={i} className="flex items-center gap-3 px-5 py-4">
           <div className="h-9 w-9 rounded-[12px]" style={{ background: "var(--glass-bg-strong)" }} />
           <div className="flex-1 space-y-2">
@@ -65,7 +66,7 @@ function RecentSkeleton() {
   )
 }
 
-/* ── Greeting helper ───────────────────────────────────────────── */
+/* ── Greeting ──────────────────────────────────────────────────── */
 function getGreeting() {
   const h = new Date().getHours()
   if (h < 11) return "Selamat pagi"
@@ -83,7 +84,7 @@ export default async function DashboardPage() {
     <DashboardLayout userName={user.name}>
       <div className="space-y-5 pb-2 stagger-children animate-slide-up">
 
-        {/* ── Header ── */}
+        {/* Header */}
         <header>
           <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-tertiary)]">
             Keuangan Pribadi
@@ -96,7 +97,7 @@ export default async function DashboardPage() {
           </p>
         </header>
 
-        {/* ── Hero ── */}
+        {/* Hero */}
         <HeroCard
           balance={summary.profit}
           changePercent={summary.totalIncome > 0 ? ((summary.profit / summary.totalIncome) * 100).toFixed(1) : "0"}
@@ -105,21 +106,21 @@ export default async function DashboardPage() {
           incomeThisWeek={summary.incomeThisWeek}
         />
 
-        {/* ── Stats cards ── */}
+        {/* Stats cards */}
         <StatsCards
           expenseThisWeek={summary.expenseThisWeek}
           expenseToday={summary.expenseToday}
           incomeThisWeek={summary.incomeThisWeek}
         />
 
-        {/* ── Cashflow summary ── */}
+        {/* Cashflow summary */}
         <CashflowTrendChart
           income={summary.totalIncome}
           expense={summary.totalExpense}
           profit={summary.profit}
         />
 
-        {/* ── Charts ── */}
+        {/* Charts */}
         <section className="space-y-3">
           <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-tertiary)]">
             Analitik
@@ -129,8 +130,9 @@ export default async function DashboardPage() {
           </Suspense>
         </section>
 
-        {/* ── Recent + Insights ── */}
+        {/* Recent + Insights + Wallet Summary */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_320px]">
+          {/* LEFT: recent transactions */}
           <section className="space-y-3 min-w-0">
             <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-tertiary)]">
               Aktivitas Terbaru
@@ -140,11 +142,20 @@ export default async function DashboardPage() {
             </Suspense>
           </section>
 
-          <AIInsights
-            profit={summary.profit}
-            expenseWeek={summary.expenseThisWeek}
-            expenseMonth={summary.expenseThisMonth}
-          />
+          {/* RIGHT: insights + wallet summary */}
+          <div className="space-y-4">
+            <AIInsights
+              profit={summary.profit}
+              expenseWeek={summary.expenseThisWeek}
+              expenseMonth={summary.expenseThisMonth}
+            />
+            {/*
+              WalletSummaryCard adalah Client Component yang fetch data sendiri
+              via /api/wallet/summary — tidak memblokir SSR dashboard.
+              Diklik → navigasi ke /wallet.
+            */}
+            <WalletSummaryCard />
+          </div>
         </div>
 
       </div>

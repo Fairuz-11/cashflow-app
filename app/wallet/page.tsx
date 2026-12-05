@@ -273,7 +273,7 @@ export default function WalletPage() {
                 <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">Aktivitas</p>
                 <span className="text-[11px] text-[var(--text-tertiary)]">{recentAct.length}</span>
               </div>
-              <TransferList activities={recentAct} isLoading={actLoading} />
+              <TransferList activities={recentAct} isLoading={actLoading} onRefresh={load} />
             </div>
           )}
         </div>
@@ -285,7 +285,7 @@ export default function WalletPage() {
               <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-tertiary)]">Aktivitas Terbaru</p>
               <span className="text-[11px] text-[var(--text-tertiary)]">{recentAct.length}</span>
             </div>
-            <TransferList activities={recentAct} isLoading={actLoading} />
+            <TransferList activities={recentAct} isLoading={actLoading} onRefresh={load} />
           </div>
         )}
 
