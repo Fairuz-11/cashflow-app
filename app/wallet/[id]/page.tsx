@@ -102,7 +102,7 @@ export default function WalletDetailPage({ params }: { params: Promise<{ id: str
             <FilterChips chips={ACTIVITY_FILTERS} value={filter} onChange={setFilter} />
           </div>
 
-          <TransferList activities={filtered} isLoading={actLoading} />
+          <TransferList activities={filtered} isLoading={actLoading} onRefresh={refresh} />
         </div>
       </div>
 
