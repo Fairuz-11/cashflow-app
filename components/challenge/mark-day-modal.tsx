@@ -99,9 +99,10 @@ export function MarkDayModal({ challengeId, date, currentStatus, onClose, onSucc
                     : "border-[var(--border)] bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-strong)]"
                 )}
                 style={isSelected ? {
-                  background: opt.bgVar,
+                  background:  opt.bgVar,
                   borderColor: opt.colorVar,
-                  ringColor: opt.colorVar,
+                  outline: `2px solid ${opt.colorVar}`,
+                  outlineOffset: "2px",
                 } : {}}>
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
                   style={{ background: opt.bgVar }}>

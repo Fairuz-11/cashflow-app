@@ -72,8 +72,8 @@ export const GlassInput = forwardRef<HTMLInputElement, GlassInputProps>(
               "placeholder:text-[var(--text-disabled)]",
               "outline-none",
               leftIcon && !prefix ? "pl-2 pr-3.5" : "px-4",
-              rightIcon && "pr-2",
-              prefix && "pl-1",
+              rightIcon ? "pr-2" : undefined,
+              prefix ? "pl-1" : undefined,
               className
             )}
             {...props}
@@ -110,6 +110,7 @@ interface CurrencyInputProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> {
   label?:    string
   error?:    string
+  hint?:     string
   value:     string
   onChange:  (raw: string, display: string) => void
 }
@@ -117,6 +118,7 @@ interface CurrencyInputProps
 export function CurrencyInput({
   label,
   error,
+  hint,
   value,
   onChange,
   ...props
@@ -167,6 +169,9 @@ export function CurrencyInput({
 
       {error && (
         <p className="text-xs text-[var(--negative)]">{error}</p>
+      )}
+      {hint && !error && (
+        <p className="text-xs text-[var(--text-tertiary)]">{hint}</p>
       )}
     </div>
   )

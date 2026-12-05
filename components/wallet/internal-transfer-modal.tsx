@@ -117,10 +117,12 @@ export function InternalTransferModal({ defaultFromId, onClose, onSuccess }: Int
             {/* Wallet balance preview */}
             {(fromWallet || toWallet) && (
               <div className="grid grid-cols-2 gap-2">
-                {[
+                {([
                   fromWallet ? { w: fromWallet, label: "Saldo tersedia" } : null,
                   toWallet   ? { w: toWallet,   label: "Saldo saat ini"  } : null,
-                ].filter(Boolean).map(({ w, label }) => (
+                ] as ({ w: WalletWithBalance; label: string } | null)[])
+                  .filter((x): x is { w: WalletWithBalance; label: string } => x !== null)
+                  .map(({ w, label }) => (
                   <div key={w.id} className="rounded-[14px] px-3 py-3"
                     style={{ background: "var(--glass-bg-subtle)", border: "1px solid var(--border-subtle)" }}>
                     <div className="flex items-center gap-2 mb-1.5">
