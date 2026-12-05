@@ -5,25 +5,33 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   error?: string
 }
 
+/**
+ * Legacy Input — backward compat.
+ * New code should use GlassInput from glass-input.tsx.
+ */
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ label, error, className = "", ...props }, ref) => {
     return (
-      <div className="w-full">
+      <div className="w-full space-y-1.5">
         {label && (
-          <label className="block text-sm font-medium text-gray-700 mb-1">
+          <label className="block text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
             {label}
-            {props.required && <span className="text-red-500 ml-1">*</span>}
+            {props.required && <span className="text-[var(--negative)] ml-1">*</span>}
           </label>
         )}
         <input
           ref={ref}
-          className={`w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all text-gray-900 placeholder:text-gray-400 ${
-            error ? "border-red-500" : ""
-          } ${className}`}
+          className={`w-full px-4 py-2.5 rounded-[12px] border bg-[var(--glass-bg)]
+            text-sm text-[var(--text-primary)] placeholder:text-[var(--text-disabled)]
+            outline-none transition-all duration-150
+            ${error
+              ? "border-[var(--negative)] focus:ring-2 focus:ring-[var(--negative-subtle)]"
+              : "border-[var(--border)] hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent-subtle)]"
+            } ${className}`}
           {...props}
         />
         {error && (
-          <p className="mt-1 text-sm text-red-500">{error}</p>
+          <p className="text-xs text-[var(--negative)]">{error}</p>
         )}
       </div>
     )

@@ -1,41 +1,43 @@
 import { ButtonHTMLAttributes, ReactNode } from "react"
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  children: ReactNode
-  variant?: "primary" | "secondary" | "danger" | "ghost"
-  size?: "sm" | "md" | "lg"
+  children:   ReactNode
+  variant?:   "primary" | "secondary" | "danger" | "ghost"
+  size?:      "sm" | "md" | "lg"
   fullWidth?: boolean
 }
 
+/**
+ * Legacy Button — backward compat.
+ * New code should use GlassButton from glass-button.tsx.
+ */
 export function Button({
   children,
-  variant = "primary",
-  size = "md",
+  variant   = "primary",
+  size      = "md",
   fullWidth = false,
   className = "",
   disabled,
   ...props
 }: ButtonProps) {
-  const baseStyles = "font-medium rounded-lg transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-  
+  const base = "font-semibold rounded-[12px] transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed press-effect"
+
   const variants = {
-    primary: "bg-blue-600 text-white hover:bg-blue-700 disabled:hover:bg-blue-600",
-    secondary: "bg-gray-200 text-gray-900 hover:bg-gray-300 disabled:hover:bg-gray-200",
-    danger: "bg-red-600 text-white hover:bg-red-700 disabled:hover:bg-red-600",
-    ghost: "bg-transparent text-gray-700 hover:bg-gray-100 disabled:hover:bg-transparent"
+    primary:   "bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]",
+    secondary: "bg-[var(--glass-bg-strong)] text-[var(--text-primary)] border border-[var(--border)] hover:bg-[var(--glass-bg-strong)] hover:border-[var(--border-strong)]",
+    danger:    "bg-[var(--negative-subtle)] text-[var(--negative)] border border-[color-mix(in_srgb,var(--negative)_25%,transparent)] hover:bg-[var(--negative)] hover:text-white",
+    ghost:     "bg-transparent text-[var(--text-secondary)] hover:bg-[var(--glass-bg)] hover:text-[var(--text-primary)]",
   }
-  
+
   const sizes = {
     sm: "px-3 py-1.5 text-sm",
-    md: "px-4 py-2 text-base",
-    lg: "px-6 py-3 text-lg"
+    md: "px-4 py-2 text-sm",
+    lg: "px-5 py-2.5 text-base",
   }
-  
-  const widthClass = fullWidth ? "w-full" : ""
-  
+
   return (
     <button
-      className={`${baseStyles} ${variants[variant]} ${sizes[size]} ${widthClass} ${className}`}
+      className={`${base} ${variants[variant]} ${sizes[size]} ${fullWidth ? "w-full" : ""} ${className}`}
       disabled={disabled}
       {...props}
     >

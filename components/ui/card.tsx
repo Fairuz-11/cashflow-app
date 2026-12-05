@@ -1,52 +1,36 @@
 import { ReactNode } from "react"
 
-interface CardProps {
-  children: ReactNode
-  className?: string
-}
-
-export function Card({ children, className = "" }: CardProps) {
+/**
+ * Legacy Card — backward compat.
+ * New code should use GlassCard from glass-card.tsx.
+ */
+export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`bg-white rounded-lg border border-gray-200 shadow-sm ${className}`}>
+    <div className={`glass-card rounded-[20px] ${className}`}>
       {children}
     </div>
   )
 }
 
-interface CardHeaderProps {
-  children: ReactNode
-  className?: string
-}
-
-export function CardHeader({ children, className = "" }: CardHeaderProps) {
+export function CardHeader({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`px-6 py-4 border-b border-gray-200 ${className}`}>
+    <div className={`px-5 py-4 border-b border-[var(--border-subtle)] ${className}`}>
       {children}
     </div>
   )
 }
 
-interface CardTitleProps {
-  children: ReactNode
-  className?: string
-}
-
-export function CardTitle({ children, className = "" }: CardTitleProps) {
+export function CardTitle({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <h3 className={`text-lg font-semibold text-gray-900 ${className}`}>
+    <h3 className={`text-sm font-semibold text-[var(--text-primary)] ${className}`}>
       {children}
     </h3>
   )
 }
 
-interface CardContentProps {
-  children: ReactNode
-  className?: string
-}
-
-export function CardContent({ children, className = "" }: CardContentProps) {
+export function CardContent({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`px-6 py-4 ${className}`}>
+    <div className={`px-5 py-4 ${className}`}>
       {children}
     </div>
   )
