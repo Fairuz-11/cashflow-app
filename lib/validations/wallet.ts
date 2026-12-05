@@ -43,6 +43,17 @@ export const createInternalTransferSchema = z.object({
   path: ["toWalletId"],
 })
 
+/** Schema untuk update transfer — semua field opsional */
+export const updateInternalTransferSchema = z.object({
+  amount: z
+    .number()
+    .positive("Nominal harus lebih dari 0")
+    .max(999_999_999_999, "Nilai terlalu besar")
+    .optional(),
+  note:         z.string().max(300).nullable().optional(),
+  transferDate: z.coerce.date().optional(),
+})
+
 export const createExternalTransferSchema = z.object({
   walletId: z.string().cuid("ID wallet tidak valid"),
   amount: z

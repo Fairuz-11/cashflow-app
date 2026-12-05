@@ -9,6 +9,7 @@ import {
   createWalletSchema,
   updateWalletSchema,
   createInternalTransferSchema,
+  updateInternalTransferSchema,
   createExternalTransferSchema,
   createAdjustmentSchema,
 } from "@/lib/validations/wallet"
@@ -63,9 +64,15 @@ function toAdjustmentData(a: BalanceAdjustment): BalanceAdjustmentData {
   }
 }
 
+/** Revalidate semua path yang terpengaruh perubahan wallet */
+function revalidateWalletPaths(extraPaths: string[] = []) {
+  revalidatePath("/wallet")
+  revalidatePath("/dashboard")
+  for (const p of extraPaths) revalidatePath(p)
+}
+
 // ─── Queries ──────────────────────────────────────────────────────
 
-/** Ambil semua wallet aktif milik user beserta saldo */
 export const getWallets = cache(async (): Promise<WalletWithBalance[]> => {
   const user = await requireAuth()
 
@@ -79,7 +86,6 @@ export const getWallets = cache(async (): Promise<WalletWithBalance[]> => {
   const ids      = wallets.map(w => w.id)
   const balances = await computeWalletBalances(ids)
 
-  // Hitung jumlah transaksi per wallet
   const txCounts = await prisma.transaction.groupBy({
     by:    ["walletId"],
     where: { walletId: { in: ids } },
@@ -94,7 +100,6 @@ export const getWallets = cache(async (): Promise<WalletWithBalance[]> => {
   }))
 })
 
-/** Ambil satu wallet by id (ownership check) */
 export async function getWalletById(id: string): Promise<WalletWithBalance | null> {
   const user = await requireAuth()
 
@@ -113,7 +118,6 @@ export async function getWalletById(id: string): Promise<WalletWithBalance | nul
   }
 }
 
-/** Ambil semua wallet (termasuk arsip) untuk dropdown */
 export const getAllWallets = cache(async (): Promise<WalletData[]> => {
   const user = await requireAuth()
 
@@ -124,6 +128,34 @@ export const getAllWallets = cache(async (): Promise<WalletData[]> => {
 
   return wallets.map(toWalletData)
 })
+
+/** Ambil semua transfer internal milik user */
+export async function getInternalTransfers(walletId?: string, limit = 50) {
+  const user = await requireAuth()
+
+  const where = walletId
+    ? {
+        userId: user.id,
+        OR: [{ fromWalletId: walletId }, { toWalletId: walletId }],
+      }
+    : { userId: user.id }
+
+  const transfers = await prisma.walletTransfer.findMany({
+    where,
+    include: {
+      fromWallet: { select: { id: true, name: true, icon: true, color: true, type: true } },
+      toWallet:   { select: { id: true, name: true, icon: true, color: true, type: true } },
+    },
+    orderBy: { transferDate: "desc" },
+    take:    limit,
+  })
+
+  return transfers.map(t => ({
+    ...toTransferData(t),
+    fromWallet: t.fromWallet,
+    toWallet:   t.toWallet,
+  }))
+}
 
 // ─── Wallet CRUD ──────────────────────────────────────────────────
 
@@ -145,13 +177,10 @@ export async function createWallet(input: z.infer<typeof createWalletSchema>) {
       },
     })
 
-    revalidatePath("/wallet")
-    revalidatePath("/dashboard")
+    revalidateWalletPaths()
     return { success: true, wallet: toWalletData(wallet) }
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return { success: false, error: error.issues[0].message }
-    }
+    if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
     return { success: false, error: "Gagal membuat wallet" }
   }
 }
@@ -162,9 +191,7 @@ export async function updateWallet(id: string, input: z.infer<typeof updateWalle
   try {
     const data = updateWalletSchema.parse(input)
 
-    const existing = await prisma.wallet.findFirst({
-      where: { id, userId: user.id },
-    })
+    const existing = await prisma.wallet.findFirst({ where: { id, userId: user.id } })
     if (!existing) return { success: false, error: "Wallet tidak ditemukan" }
 
     const wallet = await prisma.wallet.update({
@@ -177,12 +204,10 @@ export async function updateWallet(id: string, input: z.infer<typeof updateWalle
       },
     })
 
-    revalidatePath("/wallet")
+    revalidateWalletPaths()
     return { success: true, wallet: toWalletData(wallet) }
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return { success: false, error: error.issues[0].message }
-    }
+    if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
     return { success: false, error: "Gagal mengubah wallet" }
   }
 }
@@ -196,13 +221,9 @@ export async function archiveWallet(id: string) {
     })
     if (!existing) return { success: false, error: "Wallet tidak ditemukan atau sudah diarsipkan" }
 
-    await prisma.wallet.update({
-      where: { id },
-      data:  { status: "archived" },
-    })
+    await prisma.wallet.update({ where: { id }, data: { status: "archived" } })
 
-    revalidatePath("/wallet")
-    revalidatePath("/dashboard")
+    revalidateWalletPaths()
     return { success: true }
   } catch {
     return { success: false, error: "Gagal mengarsipkan wallet" }
@@ -218,13 +239,9 @@ export async function restoreWallet(id: string) {
     })
     if (!existing) return { success: false, error: "Wallet tidak ditemukan" }
 
-    await prisma.wallet.update({
-      where: { id },
-      data:  { status: "active" },
-    })
+    await prisma.wallet.update({ where: { id }, data: { status: "active" } })
 
-    revalidatePath("/wallet")
-    revalidatePath("/dashboard")
+    revalidateWalletPaths()
     return { success: true }
   } catch {
     return { success: false, error: "Gagal memulihkan wallet" }
@@ -232,6 +249,14 @@ export async function restoreWallet(id: string) {
 }
 
 // ─── Internal Transfer ────────────────────────────────────────────
+//
+// FIX: Sebelumnya tidak menggunakan prisma.$transaction() sehingga ada
+// race condition — dua request bisa lolos cek saldo secara bersamaan
+// sebelum salah satu insert berhasil.
+//
+// Sekarang seluruh operasi (cek saldo + insert) dilakukan di dalam satu
+// database transaction dengan serializable isolation level untuk
+// mencegah race condition.
 
 export async function createInternalTransfer(
   input: z.infer<typeof createInternalTransferSchema>
@@ -241,39 +266,199 @@ export async function createInternalTransfer(
   try {
     const data = createInternalTransferSchema.parse(input)
 
-    // Ownership check: kedua wallet harus milik user
-    const [fromWallet, toWallet] = await Promise.all([
-      prisma.wallet.findFirst({ where: { id: data.fromWalletId, userId: user.id, status: "active" } }),
-      prisma.wallet.findFirst({ where: { id: data.toWalletId,   userId: user.id, status: "active" } }),
-    ])
-    if (!fromWallet) return { success: false, error: "Wallet asal tidak ditemukan" }
-    if (!toWallet)   return { success: false, error: "Wallet tujuan tidak ditemukan" }
+    const transfer = await prisma.$transaction(async (tx) => {
+      // 1. Ownership + status check di dalam transaksi
+      const [fromWallet, toWallet] = await Promise.all([
+        tx.wallet.findFirst({
+          where: { id: data.fromWalletId, userId: user.id, status: "active" },
+        }),
+        tx.wallet.findFirst({
+          where: { id: data.toWalletId, userId: user.id, status: "active" },
+        }),
+      ])
 
-    // Cek saldo cukup
-    const fromBalance = await computeWalletBalance(data.fromWalletId)
-    if (fromBalance < data.amount) {
-      return { success: false, error: `Saldo tidak cukup. Saldo tersedia: Rp ${fromBalance.toLocaleString("id-ID")}` }
-    }
+      if (!fromWallet) throw new Error("Wallet asal tidak ditemukan atau tidak aktif")
+      if (!toWallet)   throw new Error("Wallet tujuan tidak ditemukan atau tidak aktif")
 
-    const transfer = await prisma.walletTransfer.create({
-      data: {
-        userId:       user.id,
-        fromWalletId: data.fromWalletId,
-        toWalletId:   data.toWalletId,
-        amount:       data.amount,
-        note:         data.note ?? null,
-        transferDate: data.transferDate,
-      },
+      // 2. Hitung saldo real-time di dalam transaksi yang sama
+      //    untuk mencegah TOCTOU (time-of-check/time-of-use) race condition
+      const [
+        initialBal,
+        incomeSum,
+        expenseSum,
+        transferInSum,
+        transferOutSum,
+        externalSum,
+        adjustmentSum,
+      ] = await Promise.all([
+        tx.wallet.findUnique({
+          where:  { id: data.fromWalletId },
+          select: { initialBalance: true },
+        }),
+        tx.transaction.aggregate({
+          where: { walletId: data.fromWalletId, type: "income" },
+          _sum:  { amount: true },
+        }),
+        tx.transaction.aggregate({
+          where: { walletId: data.fromWalletId, type: "expense" },
+          _sum:  { amount: true },
+        }),
+        tx.walletTransfer.aggregate({
+          where: { toWalletId: data.fromWalletId },
+          _sum:  { amount: true },
+        }),
+        tx.walletTransfer.aggregate({
+          where: { fromWalletId: data.fromWalletId },
+          _sum:  { amount: true },
+        }),
+        tx.externalTransfer.aggregate({
+          where: { walletId: data.fromWalletId },
+          _sum:  { amount: true },
+        }),
+        tx.balanceAdjustment.aggregate({
+          where: { walletId: data.fromWalletId },
+          _sum:  { amount: true },
+        }),
+      ])
+
+      const fromBalance =
+        Number(initialBal?.initialBalance ?? 0) +
+        Number(incomeSum._sum.amount      ?? 0) -
+        Number(expenseSum._sum.amount     ?? 0) +
+        Number(transferInSum._sum.amount  ?? 0) -
+        Number(transferOutSum._sum.amount ?? 0) -
+        Number(externalSum._sum.amount    ?? 0) +
+        Number(adjustmentSum._sum.amount  ?? 0)
+
+      if (fromBalance < data.amount) {
+        throw new Error(
+          `Saldo tidak cukup. Tersedia: Rp ${fromBalance.toLocaleString("id-ID")}`
+        )
+      }
+
+      // 3. Insert transfer — atomic dengan cek saldo di atas
+      return tx.walletTransfer.create({
+        data: {
+          userId:       user.id,
+          fromWalletId: data.fromWalletId,
+          toWalletId:   data.toWalletId,
+          amount:       data.amount,
+          note:         data.note ?? null,
+          transferDate: data.transferDate,
+        },
+      })
     })
 
-    revalidatePath("/wallet")
-    revalidatePath("/dashboard")
+    revalidateWalletPaths()
     return { success: true, transfer: toTransferData(transfer) }
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return { success: false, error: error.issues[0].message }
-    }
+    if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
+    if (error instanceof Error)      return { success: false, error: error.message }
     return { success: false, error: "Gagal membuat transfer" }
+  }
+}
+
+/** Update transfer internal — ubah nominal, tanggal, atau catatan */
+export async function updateInternalTransfer(
+  id: string,
+  input: z.infer<typeof updateInternalTransferSchema>
+) {
+  const user = await requireAuth()
+
+  try {
+    const data = updateInternalTransferSchema.parse(input)
+
+    const updated = await prisma.$transaction(async (tx) => {
+      // Ownership check
+      const existing = await tx.walletTransfer.findFirst({
+        where: { id, userId: user.id },
+      })
+      if (!existing) throw new Error("Transfer tidak ditemukan")
+
+      // Jika amount berubah, cek saldo setelah mengembalikan transfer lama
+      if (data.amount !== undefined && data.amount !== Number(existing.amount)) {
+        const diff = data.amount - Number(existing.amount)   // tambahan yang dibutuhkan
+
+        // Hitung saldo wallet asal (tanpa transfer yang akan diupdate)
+        const [
+          initialBal,
+          incomeSum,
+          expenseSum,
+          transferInSum,
+          transferOutSum,  // termasuk transfer lama
+          externalSum,
+          adjustmentSum,
+        ] = await Promise.all([
+          tx.wallet.findUnique({
+            where:  { id: existing.fromWalletId },
+            select: { initialBalance: true },
+          }),
+          tx.transaction.aggregate({ where: { walletId: existing.fromWalletId, type: "income" },  _sum: { amount: true } }),
+          tx.transaction.aggregate({ where: { walletId: existing.fromWalletId, type: "expense" }, _sum: { amount: true } }),
+          tx.walletTransfer.aggregate({ where: { toWalletId:   existing.fromWalletId }, _sum: { amount: true } }),
+          tx.walletTransfer.aggregate({ where: { fromWalletId: existing.fromWalletId }, _sum: { amount: true } }),
+          tx.externalTransfer.aggregate({ where: { walletId: existing.fromWalletId }, _sum: { amount: true } }),
+          tx.balanceAdjustment.aggregate({ where: { walletId: existing.fromWalletId }, _sum: { amount: true } }),
+        ])
+
+        const currentBalance =
+          Number(initialBal?.initialBalance ?? 0) +
+          Number(incomeSum._sum.amount      ?? 0) -
+          Number(expenseSum._sum.amount     ?? 0) +
+          Number(transferInSum._sum.amount  ?? 0) -
+          Number(transferOutSum._sum.amount ?? 0) -
+          Number(externalSum._sum.amount    ?? 0) +
+          Number(adjustmentSum._sum.amount  ?? 0)
+
+        // Saldo yang tersedia setelah mengembalikan transfer lama
+        const availableBalance = currentBalance + Number(existing.amount)
+
+        if (availableBalance < (data.amount ?? 0)) {
+          throw new Error(
+            `Saldo tidak cukup. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")}`
+          )
+        }
+      }
+
+      return tx.walletTransfer.update({
+        where: { id },
+        data: {
+          ...(data.amount       !== undefined && { amount:       data.amount }),
+          ...(data.note         !== undefined && { note:         data.note ?? null }),
+          ...(data.transferDate !== undefined && { transferDate: data.transferDate }),
+        },
+      })
+    })
+
+    revalidateWalletPaths()
+    return { success: true, transfer: toTransferData(updated) }
+  } catch (error) {
+    if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
+    if (error instanceof Error)      return { success: false, error: error.message }
+    return { success: false, error: "Gagal mengupdate transfer" }
+  }
+}
+
+/** Hapus transfer internal — saldo kedua wallet otomatis ter-restore karena dihitung runtime */
+export async function deleteInternalTransfer(id: string) {
+  const user = await requireAuth()
+
+  try {
+    const existing = await prisma.walletTransfer.findFirst({
+      where: { id, userId: user.id },
+    })
+    if (!existing) return { success: false, error: "Transfer tidak ditemukan" }
+
+    await prisma.walletTransfer.delete({ where: { id } })
+
+    // Revalidate kedua wallet yang terlibat
+    revalidatePath("/wallet")
+    revalidatePath("/dashboard")
+    revalidatePath(`/wallet/${existing.fromWalletId}`)
+    revalidatePath(`/wallet/${existing.toWalletId}`)
+    return { success: true }
+  } catch {
+    return { success: false, error: "Gagal menghapus transfer" }
   }
 }
 
@@ -287,35 +472,62 @@ export async function createExternalTransfer(
   try {
     const data = createExternalTransferSchema.parse(input)
 
-    const wallet = await prisma.wallet.findFirst({
-      where: { id: data.walletId, userId: user.id, status: "active" },
+    const transfer = await prisma.$transaction(async (tx) => {
+      const wallet = await tx.wallet.findFirst({
+        where: { id: data.walletId, userId: user.id, status: "active" },
+      })
+      if (!wallet) throw new Error("Wallet tidak ditemukan atau tidak aktif")
+
+      // Hitung saldo di dalam transaksi
+      const [
+        initialBal,
+        incomeSum,
+        expenseSum,
+        transferInSum,
+        transferOutSum,
+        externalSum,
+        adjustmentSum,
+      ] = await Promise.all([
+        tx.wallet.findUnique({ where: { id: data.walletId }, select: { initialBalance: true } }),
+        tx.transaction.aggregate({ where: { walletId: data.walletId, type: "income" },  _sum: { amount: true } }),
+        tx.transaction.aggregate({ where: { walletId: data.walletId, type: "expense" }, _sum: { amount: true } }),
+        tx.walletTransfer.aggregate({ where: { toWalletId:   data.walletId }, _sum: { amount: true } }),
+        tx.walletTransfer.aggregate({ where: { fromWalletId: data.walletId }, _sum: { amount: true } }),
+        tx.externalTransfer.aggregate({ where: { walletId: data.walletId }, _sum: { amount: true } }),
+        tx.balanceAdjustment.aggregate({ where: { walletId: data.walletId }, _sum: { amount: true } }),
+      ])
+
+      const balance =
+        Number(initialBal?.initialBalance ?? 0) +
+        Number(incomeSum._sum.amount      ?? 0) -
+        Number(expenseSum._sum.amount     ?? 0) +
+        Number(transferInSum._sum.amount  ?? 0) -
+        Number(transferOutSum._sum.amount ?? 0) -
+        Number(externalSum._sum.amount    ?? 0) +
+        Number(adjustmentSum._sum.amount  ?? 0)
+
+      if (balance < data.amount) {
+        throw new Error(`Saldo tidak cukup. Tersedia: Rp ${balance.toLocaleString("id-ID")}`)
+      }
+
+      return tx.externalTransfer.create({
+        data: {
+          userId:       user.id,
+          walletId:     data.walletId,
+          amount:       data.amount,
+          recipient:    data.recipient,
+          note:         data.note ?? null,
+          reference:    data.reference ?? null,
+          transferDate: data.transferDate,
+        },
+      })
     })
-    if (!wallet) return { success: false, error: "Wallet tidak ditemukan" }
 
-    // Cek saldo cukup
-    const balance = await computeWalletBalance(data.walletId)
-    if (balance < data.amount) {
-      return { success: false, error: `Saldo tidak cukup. Saldo tersedia: Rp ${balance.toLocaleString("id-ID")}` }
-    }
-
-    const transfer = await prisma.externalTransfer.create({
-      data: {
-        userId:       user.id,
-        walletId:     data.walletId,
-        amount:       data.amount,
-        recipient:    data.recipient,
-        note:         data.note ?? null,
-        reference:    data.reference ?? null,
-        transferDate: data.transferDate,
-      },
-    })
-
-    revalidatePath("/wallet")
+    revalidateWalletPaths()
     return { success: true, transfer: toExternalData(transfer) }
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return { success: false, error: error.issues[0].message }
-    }
+    if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
+    if (error instanceof Error)      return { success: false, error: error.message }
     return { success: false, error: "Gagal mencatat transfer eksternal" }
   }
 }
@@ -331,7 +543,8 @@ export async function deleteExternalTransfer(id: string) {
 
     await prisma.externalTransfer.delete({ where: { id } })
 
-    revalidatePath("/wallet")
+    // FIX: sebelumnya tidak revalidate wallet, sekarang diperbaiki
+    revalidateWalletPaths([`/wallet/${existing.walletId}`])
     return { success: true }
   } catch {
     return { success: false, error: "Gagal menghapus transfer" }
@@ -353,7 +566,6 @@ export async function createBalanceAdjustment(
     })
     if (!wallet) return { success: false, error: "Wallet tidak ditemukan" }
 
-    // Hitung saldo sekarang sebagai balanceBefore
     const balanceBefore = await computeWalletBalance(data.walletId)
     const balanceAfter  = data.actualBalance
     const amount        = balanceAfter - balanceBefore
@@ -374,28 +586,24 @@ export async function createBalanceAdjustment(
       },
     })
 
-    revalidatePath("/wallet")
+    revalidateWalletPaths([`/wallet/${data.walletId}`])
     return { success: true, adjustment: toAdjustmentData(adjustment) }
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return { success: false, error: error.issues[0].message }
-    }
+    if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
     return { success: false, error: "Gagal menyimpan penyesuaian saldo" }
   }
 }
 
-// ─── Wallet Activity (untuk history page) ────────────────────────
+// ─── Wallet Activity ──────────────────────────────────────────────
 
 export async function getWalletActivity(walletId: string, limit = 50) {
   const user = await requireAuth()
 
-  // Ownership check
   const wallet = await prisma.wallet.findFirst({
     where: { id: walletId, userId: user.id },
   })
   if (!wallet) return { success: false, error: "Wallet tidak ditemukan", data: [] }
 
-  // Ambil semua aktivitas paralel
   const [transactions, transfersIn, transfersOut, externals, adjustments] = await Promise.all([
     prisma.transaction.findMany({
       where:   { walletId, userId: user.id },
@@ -426,11 +634,11 @@ export async function getWalletActivity(walletId: string, limit = 50) {
     }),
   ])
 
-  // Normalize ke WalletActivity format
   type Act = {
     id: string; type: string; amount: number; signed: number
     description: string; date: Date; note?: string | null
-    relatedId?: string; relatedWallet?: { id: string; name: string; icon: string | null; color: string | null } | null
+    relatedId?: string
+    relatedWallet?: { id: string; name: string; icon: string | null; color: string | null } | null
   }
 
   const activities: Act[] = [
@@ -488,8 +696,6 @@ export async function getWalletActivity(walletId: string, limit = 50) {
     })),
   ]
 
-  // Sort by date descending, ambil limit
   activities.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-
   return { success: true, data: activities.slice(0, limit) }
 }

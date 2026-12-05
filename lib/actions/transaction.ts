@@ -207,6 +207,42 @@ export async function updateTransaction(
       }
     }
 
+    // Validasi saldo untuk expense:
+    // Jika expense dan ada wallet tujuan, cek apakah saldo cukup
+    // dengan memperhitungkan bahwa transaksi lama sedang dimodifikasi.
+    if (validatedData.type === "expense" && validatedData.walletId) {
+      const targetWalletId = validatedData.walletId
+
+      // Hitung saldo wallet target tanpa transaksi yang sedang diedit
+      const { computeWalletBalance } = await import("@/lib/wallet-utils")
+      let currentBalance = await computeWalletBalance(targetWalletId)
+
+      // Jika transaksi lama adalah expense dari wallet yang sama,
+      // kembalikan dampaknya ke saldo sebelum menghitung ulang
+      if (
+        existingTransaction.type === "expense" &&
+        existingTransaction.walletId === targetWalletId
+      ) {
+        currentBalance += Number(existingTransaction.amount)
+      }
+
+      // Jika transaksi lama adalah income ke wallet yang sama,
+      // kurangi dulu dampaknya
+      if (
+        existingTransaction.type === "income" &&
+        existingTransaction.walletId === targetWalletId
+      ) {
+        currentBalance -= Number(existingTransaction.amount)
+      }
+
+      if (currentBalance < validatedData.amount) {
+        return {
+          success: false,
+          error: `Saldo tidak cukup. Tersedia: Rp ${currentBalance.toLocaleString("id-ID")}`,
+        }
+      }
+    }
+
     const transaction = await prisma.transaction.update({
       where: { id },
       data: {
@@ -221,7 +257,6 @@ export async function updateTransaction(
     revalidatePath("/dashboard")
     revalidatePath("/income")
     revalidatePath("/expense")
-    // Revalidate wallet lama dan baru kalau berbeda
     if (existingTransaction.walletId) revalidatePath("/wallet")
     if (validatedData.walletId)       revalidatePath("/wallet")
 
