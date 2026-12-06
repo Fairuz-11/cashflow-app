@@ -125,7 +125,7 @@ export function TransactionFormModal({
         </div>
       }
     >
-      <form id="tx-form" onSubmit={handleSubmit} className="space-y-4 py-1">
+      <form id="tx-form" onSubmit={handleSubmit} className="space-y-4 py-1 pb-2">
         {/* Error */}
         {error && (
           <div
