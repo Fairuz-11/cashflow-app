@@ -561,35 +561,100 @@ export async function createBalanceAdjustment(
   try {
     const data = createAdjustmentSchema.parse(input)
 
-    const wallet = await prisma.wallet.findFirst({
-      where: { id: data.walletId, userId: user.id },
-    })
-    if (!wallet) return { success: false, error: "Wallet tidak ditemukan" }
+    const adjustment = await prisma.$transaction(async (tx) => {
+      /*
+       * FIX 1: Tambah status: "active" — wallet archived tidak boleh
+       * menerima adjustment baru. Sebelumnya hanya cek userId, tidak cek status.
+       */
+      const wallet = await tx.wallet.findFirst({
+        where: { id: data.walletId, userId: user.id, status: "active" },
+      })
+      if (!wallet) {
+        throw new Error("Wallet tidak ditemukan, tidak aktif, atau sudah diarsipkan")
+      }
 
-    const balanceBefore = await computeWalletBalance(data.walletId)
-    const balanceAfter  = data.actualBalance
-    const amount        = balanceAfter - balanceBefore
+      /*
+       * FIX 2: Hitung saldo di dalam transaksi yang sama (atomic).
+       * Sebelumnya computeWalletBalance() dipanggil di luar transaksi —
+       * jika ada operasi lain yang masuk antara baca saldo dan tulis
+       * adjustment, nilai balanceBefore yang tersimpan bisa salah.
+       *
+       * Pola ini sama persis dengan createInternalTransfer dan
+       * createExternalTransfer yang sudah ada di file ini.
+       */
+      const [
+        walletRow,
+        incomeSum,
+        expenseSum,
+        transferInSum,
+        transferOutSum,
+        externalSum,
+        adjustmentSum,
+      ] = await Promise.all([
+        tx.wallet.findUnique({
+          where:  { id: data.walletId },
+          select: { initialBalance: true },
+        }),
+        tx.transaction.aggregate({
+          where: { walletId: data.walletId, type: "income" },
+          _sum:  { amount: true },
+        }),
+        tx.transaction.aggregate({
+          where: { walletId: data.walletId, type: "expense" },
+          _sum:  { amount: true },
+        }),
+        tx.walletTransfer.aggregate({
+          where: { toWalletId: data.walletId },
+          _sum:  { amount: true },
+        }),
+        tx.walletTransfer.aggregate({
+          where: { fromWalletId: data.walletId },
+          _sum:  { amount: true },
+        }),
+        tx.externalTransfer.aggregate({
+          where: { walletId: data.walletId },
+          _sum:  { amount: true },
+        }),
+        tx.balanceAdjustment.aggregate({
+          where: { walletId: data.walletId },
+          _sum:  { amount: true },
+        }),
+      ])
 
-    if (amount === 0) {
-      return { success: false, error: "Saldo sudah sama, tidak perlu penyesuaian" }
-    }
+      const balanceBefore =
+        Number(walletRow?.initialBalance      ?? 0) +
+        Number(incomeSum._sum.amount          ?? 0) -
+        Number(expenseSum._sum.amount         ?? 0) +
+        Number(transferInSum._sum.amount      ?? 0) -
+        Number(transferOutSum._sum.amount     ?? 0) -
+        Number(externalSum._sum.amount        ?? 0) +
+        Number(adjustmentSum._sum.amount      ?? 0)
 
-    const adjustment = await prisma.balanceAdjustment.create({
-      data: {
-        userId:         user.id,
-        walletId:       data.walletId,
-        amount,
-        balanceBefore,
-        balanceAfter,
-        reason:         data.reason,
-        adjustmentDate: data.adjustmentDate,
-      },
+      const balanceAfter = data.actualBalance
+      const amount       = balanceAfter - balanceBefore
+
+      if (amount === 0) {
+        throw new Error("Saldo sudah sama, tidak perlu penyesuaian")
+      }
+
+      return tx.balanceAdjustment.create({
+        data: {
+          userId:         user.id,
+          walletId:       data.walletId,
+          amount,
+          balanceBefore,
+          balanceAfter,
+          reason:         data.reason,
+          adjustmentDate: data.adjustmentDate,
+        },
+      })
     })
 
     revalidateWalletPaths([`/wallet/${data.walletId}`])
     return { success: true, adjustment: toAdjustmentData(adjustment) }
   } catch (error) {
     if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
+    if (error instanceof Error)      return { success: false, error: error.message }
     return { success: false, error: "Gagal menyimpan penyesuaian saldo" }
   }
 }
