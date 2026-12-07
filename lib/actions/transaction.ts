@@ -227,14 +227,17 @@ export async function updateTransaction(
     const v = transactionSchema.parse(data)
 
     /*
-     * updateTransaction butuh Serializable jika operasi baru adalah expense
-     * dengan wallet — persis seperti createTransaction.
+     * updateTransaction SELALU menggunakan Serializable isolation.
      *
-     * Income → tidak ada invariant saldo yang bisa dilanggar oleh update.
-     * Expense tanpa wallet → tidak menyentuh saldo wallet apapun.
+     * Alasan: isolation level harus ditentukan sebelum masuk $transaction,
+     * tapi wallet lama (existingWalletId) baru diketahui setelah membaca
+     * existing di dalam tx. Daripada under-protect dengan conditional
+     * yang bisa miss edge case, kita selalu aktifkan Serializable.
+     *
+     * Ini sedikit lebih berat untuk transaksi tanpa wallet, tapi
+     * menjamin correctness untuk semua kombinasi — termasuk F-01
+     * (income(A)→expense(B)) yang ditemukan di audit Stage 2D.1.
      */
-    const needsSerializable = v.type === "expense" && Boolean(v.walletId)
-
     let oldWalletId: string | null = null
 
     const transaction = await withSerializableRetry(() =>
@@ -246,55 +249,81 @@ export async function updateTransaction(
           })
           if (!existing) throw new Error("Transaksi tidak ditemukan")
 
-          // Simpan ke outer scope untuk revalidation setelah commit
           oldWalletId = existing.walletId ?? null
 
+          const existingWalletId = existing.walletId ?? null
+          const existingType     = existing.type
+          const existingAmount   = Number(existing.amount)
+          const newWalletId      = v.walletId ?? null
+          const newType          = v.type
+          const newAmount        = v.amount
+
           // ── 2. Validasi wallet baru (jika ada) ──────────────────────
-          if (v.walletId) {
+          if (newWalletId) {
             const wallet = await tx.wallet.findFirst({
-              where: { id: v.walletId, userId: user.id, status: "active" },
+              where: { id: newWalletId, userId: user.id, status: "active" },
             })
             if (!wallet) throw new Error("Wallet tidak ditemukan atau tidak aktif")
           }
 
-          // ── 3. Cek saldo untuk expense dengan wallet ────────────────
+          // ── 3. Hitung saldo semua wallet terdampak ──────────────────
           //
-          // Harus memperhitungkan bahwa transaksi lama (existing) sedang
-          // diganti — jangan hitung dua kali.
+          // Kita membaca saldo setiap wallet yang terdampak di dalam transaksi
+          // Serializable ini. Pembacaan ini adalah kunci untuk membuat PostgreSQL
+          // mendeteksi konflik R-W dengan operasi concurrent di wallet yang sama.
           //
-          // Case A: wallet sama, tipe sama (expense → expense)
-          //   computeBalanceInTx sudah menyertakan expense lama.
-          //   Kembalikan expense lama (+ existingAmount) lalu cek newAmount.
+          // Untuk setiap wallet yang terdampak, hitung saldo sebelum update
+          // ("raw balance" dari DB saat ini), lalu simulasikan dampak update:
+          //   - Kontribusi lama dihapus
+          //   - Kontribusi baru ditambahkan
           //
-          // Case B: wallet sama, tipe berubah (income → expense)
-          //   computeBalanceInTx sudah menyertakan income lama.
-          //   Kurangi income lama (- existingAmount) lalu cek newAmount.
+          // Kemudian validasi bahwa saldo akhir tidak negatif.
           //
-          // Case C: wallet berbeda
-          //   Efek lama di oldWallet hilang otomatis saat record diupdate.
-          //   Cek saldo di newWallet langsung (tanpa koreksi).
-          if (v.type === "expense" && v.walletId) {
-            const targetWalletId  = v.walletId
-            const existingWalletId = existing.walletId
-            const existingAmount  = Number(existing.amount)
-            const existingType    = existing.type
+          // contribution(type, amount):
+          //   income  → +amount
+          //   expense → -amount
 
-            let availableBalance = await computeBalanceInTx(tx, targetWalletId)
+          const walletSet = new Set<string>()
+          if (existingWalletId) walletSet.add(existingWalletId)
+          if (newWalletId)      walletSet.add(newWalletId)
 
-            if (existingWalletId === targetWalletId) {
-              if (existingType === "expense") {
-                // Kembalikan expense lama — kita hanya mengganti nilainya
-                availableBalance += existingAmount
-              } else if (existingType === "income") {
-                // Income lama akan hilang — kurangi dari available
-                availableBalance -= existingAmount
+          if (walletSet.size > 0) {
+            // Baca saldo semua wallet terdampak secara paralel di dalam tx
+            const balanceMap = new Map<string, number>()
+            await Promise.all(
+              Array.from(walletSet).map(async (wid) => {
+                const bal = await computeBalanceInTx(tx, wid)
+                balanceMap.set(wid, bal)
+              })
+            )
+
+            // Simulasikan dampak update untuk setiap wallet
+            for (const wid of walletSet) {
+              let balance = balanceMap.get(wid)!
+
+              // Hapus kontribusi lama (reversal)
+              if (wid === existingWalletId) {
+                balance -= existingType === "income" ? existingAmount : -existingAmount
+                // income lama dihapus → saldo turun sebesar existingAmount
+                // expense lama dihapus → saldo naik sebesar existingAmount
               }
-            }
 
-            if (availableBalance < v.amount) {
-              throw new Error(
-                `Saldo tidak cukup. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")}`
-              )
+              // Tambahkan kontribusi baru
+              if (wid === newWalletId) {
+                balance += newType === "income" ? newAmount : -newAmount
+                // income baru → saldo naik
+                // expense baru → saldo turun
+              }
+
+              // Validasi: saldo akhir tidak boleh negatif
+              if (balance < 0) {
+                const walletLabel = wid === existingWalletId ? "wallet lama" : "wallet tujuan"
+                const currentBal  = balanceMap.get(wid)!
+                throw new Error(
+                  `Saldo ${walletLabel} tidak cukup. ` +
+                  `Tersedia: Rp ${currentBal.toLocaleString("id-ID")}`
+                )
+              }
             }
           }
 
@@ -302,17 +331,35 @@ export async function updateTransaction(
           return tx.transaction.update({
             where: { id },
             data: {
-              type:            v.type,
+              type:            newType,
               description:     v.description,
-              amount:          v.amount,
+              amount:          newAmount,
               transactionDate: v.transactionDate,
-              walletId:        v.walletId ?? null,
+              walletId:        newWalletId,
             },
           })
         },
-        needsSerializable
-          ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
-          : undefined
+        /*
+         * Gunakan Serializable jika ada wallet terdampak.
+         * needsSerializable dievaluasi berdasarkan v.walletId (wallet baru).
+         * Wallet lama (existingWalletId) diketahui di dalam tx, namun kita
+         * tidak bisa menentukan isolation level SETELAH masuk tx.
+         *
+         * Solusi: Serializable diaktifkan jika wallet baru ada. Untuk kasus
+         * dimana HANYA wallet lama yang terdampak (expense→tanpa wallet),
+         * kita tetap aktifkan Serializable jika wallet lama diketahui.
+         * Karena wallet lama tidak diketahui di luar tx, kita selalu aktifkan
+         * Serializable jika ada kemungkinan wallet terlibat.
+         *
+         * Untuk income/expense tanpa wallet sama sekali (baik lama maupun baru),
+         * tidak ada invariant saldo yang bisa dilanggar — Serializable tidak
+         * diperlukan tapi tidak berbahaya jika diterapkan.
+         *
+         * Kita pakai strategi konservatif: Serializable SELALU aktif.
+         * Ini sedikit lebih berat untuk transaksi tanpa wallet, tapi
+         * menjamin correctness untuk semua kombinasi.
+         */
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
       )
     )
 
