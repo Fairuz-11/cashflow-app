@@ -374,67 +374,87 @@ export async function updateInternalTransfer(
   try {
     const data = updateInternalTransferSchema.parse(input)
 
-    const updated = await prisma.$transaction(async (tx) => {
-      // Ownership check
-      const existing = await tx.walletTransfer.findFirst({
-        where: { id, userId: user.id },
-      })
-      if (!existing) throw new Error("Transfer tidak ditemukan")
+    /*
+     * Serializable diperlukan karena update transfer mengubah saldo wallet asal.
+     * Tanpa Serializable, update transfer + create expense bersamaan dari wallet
+     * yang sama bisa melewati cek saldo (Skenario C dari audit Stage 2C).
+     *
+     * Hanya retry untuk update yang mengubah amount — update note/date tidak
+     * menyentuh saldo sehingga tidak perlu Serializable secara teknis. Namun
+     * kita pakai Serializable seragam agar tidak ada jalur yang terlewat.
+     */
+    const updated = await withSerializableRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          // ── 1. Ownership check (dalam tx) ──────────────────────────
+          const existing = await tx.walletTransfer.findFirst({
+            where: { id, userId: user.id },
+          })
+          if (!existing) throw new Error("Transfer tidak ditemukan")
 
-      // Jika amount berubah, cek saldo setelah mengembalikan transfer lama
-      if (data.amount !== undefined && data.amount !== Number(existing.amount)) {
-        const diff = data.amount - Number(existing.amount)   // tambahan yang dibutuhkan
+          // ── 2. Cek saldo jika amount berubah ────────────────────────
+          if (data.amount !== undefined && data.amount !== Number(existing.amount)) {
+            /*
+             * Hitung saldo wallet asal saat ini — termasuk transfer lama.
+             * Kembalikan transfer lama (+ existing.amount) untuk mendapat
+             * saldo "seolah transfer ini belum ada", lalu cek apakah
+             * new amount bisa diakomodasi.
+             *
+             * Variabel diff dihapus (dead code dari implementasi sebelumnya).
+             */
+            const [
+              initialBal,
+              incomeSum,
+              expenseSum,
+              transferInSum,
+              transferOutSum,
+              externalSum,
+              adjustmentSum,
+            ] = await Promise.all([
+              tx.wallet.findUnique({
+                where:  { id: existing.fromWalletId },
+                select: { initialBalance: true },
+              }),
+              tx.transaction.aggregate({ where: { walletId: existing.fromWalletId, type: "income" },  _sum: { amount: true } }),
+              tx.transaction.aggregate({ where: { walletId: existing.fromWalletId, type: "expense" }, _sum: { amount: true } }),
+              tx.walletTransfer.aggregate({ where: { toWalletId:   existing.fromWalletId }, _sum: { amount: true } }),
+              tx.walletTransfer.aggregate({ where: { fromWalletId: existing.fromWalletId }, _sum: { amount: true } }),
+              tx.externalTransfer.aggregate({ where: { walletId: existing.fromWalletId }, _sum: { amount: true } }),
+              tx.balanceAdjustment.aggregate({ where: { walletId: existing.fromWalletId }, _sum: { amount: true } }),
+            ])
 
-        // Hitung saldo wallet asal (tanpa transfer yang akan diupdate)
-        const [
-          initialBal,
-          incomeSum,
-          expenseSum,
-          transferInSum,
-          transferOutSum,  // termasuk transfer lama
-          externalSum,
-          adjustmentSum,
-        ] = await Promise.all([
-          tx.wallet.findUnique({
-            where:  { id: existing.fromWalletId },
-            select: { initialBalance: true },
-          }),
-          tx.transaction.aggregate({ where: { walletId: existing.fromWalletId, type: "income" },  _sum: { amount: true } }),
-          tx.transaction.aggregate({ where: { walletId: existing.fromWalletId, type: "expense" }, _sum: { amount: true } }),
-          tx.walletTransfer.aggregate({ where: { toWalletId:   existing.fromWalletId }, _sum: { amount: true } }),
-          tx.walletTransfer.aggregate({ where: { fromWalletId: existing.fromWalletId }, _sum: { amount: true } }),
-          tx.externalTransfer.aggregate({ where: { walletId: existing.fromWalletId }, _sum: { amount: true } }),
-          tx.balanceAdjustment.aggregate({ where: { walletId: existing.fromWalletId }, _sum: { amount: true } }),
-        ])
+            const currentBalance =
+              Number(initialBal?.initialBalance ?? 0) +
+              Number(incomeSum._sum.amount      ?? 0) -
+              Number(expenseSum._sum.amount     ?? 0) +
+              Number(transferInSum._sum.amount  ?? 0) -
+              Number(transferOutSum._sum.amount ?? 0) -
+              Number(externalSum._sum.amount    ?? 0) +
+              Number(adjustmentSum._sum.amount  ?? 0)
 
-        const currentBalance =
-          Number(initialBal?.initialBalance ?? 0) +
-          Number(incomeSum._sum.amount      ?? 0) -
-          Number(expenseSum._sum.amount     ?? 0) +
-          Number(transferInSum._sum.amount  ?? 0) -
-          Number(transferOutSum._sum.amount ?? 0) -
-          Number(externalSum._sum.amount    ?? 0) +
-          Number(adjustmentSum._sum.amount  ?? 0)
+            // Saldo setelah "kembalikan" transfer lama
+            const availableBalance = currentBalance + Number(existing.amount)
 
-        // Saldo yang tersedia setelah mengembalikan transfer lama
-        const availableBalance = currentBalance + Number(existing.amount)
+            if (availableBalance < data.amount) {
+              throw new Error(
+                `Saldo tidak cukup. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")}`
+              )
+            }
+          }
 
-        if (availableBalance < (data.amount ?? 0)) {
-          throw new Error(
-            `Saldo tidak cukup. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")}`
-          )
-        }
-      }
-
-      return tx.walletTransfer.update({
-        where: { id },
-        data: {
-          ...(data.amount       !== undefined && { amount:       data.amount }),
-          ...(data.note         !== undefined && { note:         data.note ?? null }),
-          ...(data.transferDate !== undefined && { transferDate: data.transferDate }),
+          // ── 3. Update ───────────────────────────────────────────────
+          return tx.walletTransfer.update({
+            where: { id },
+            data: {
+              ...(data.amount       !== undefined && { amount:       data.amount }),
+              ...(data.note         !== undefined && { note:         data.note ?? null }),
+              ...(data.transferDate !== undefined && { transferDate: data.transferDate }),
+            },
+          })
         },
-      })
-    })
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      )
+    )
 
     revalidateWalletPaths()
     return { success: true, transfer: toTransferData(updated) }
@@ -450,20 +470,44 @@ export async function deleteInternalTransfer(id: string) {
   const user = await requireAuth()
 
   try {
-    const existing = await prisma.walletTransfer.findFirst({
-      where: { id, userId: user.id },
-    })
-    if (!existing) return { success: false, error: "Transfer tidak ditemukan" }
+    let fromWalletId: string | null = null
+    let toWalletId:   string | null = null
 
-    await prisma.walletTransfer.delete({ where: { id } })
+    /*
+     * Serializable diperlukan karena penghapusan transfer mengubah saldo
+     * wallet tujuan (saldo turun = transfer masuk hilang). Jika wallet tujuan
+     * sedang digunakan oleh expense bersamaan, expense bisa lolos cek saldo
+     * berdasarkan saldo yang masih menyertakan transfer yang sebentar lagi
+     * dihapus (Skenario D dari audit Stage 2C).
+     *
+     * Ownership check dan delete dalam satu transaksi untuk mencegah
+     * TOCTOU race pada ownership check.
+     */
+    await withSerializableRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.walletTransfer.findFirst({
+            where: { id, userId: user.id },
+          })
+          if (!existing) throw new Error("Transfer tidak ditemukan")
 
-    // Revalidate kedua wallet yang terlibat
+          fromWalletId = existing.fromWalletId
+          toWalletId   = existing.toWalletId
+
+          await tx.walletTransfer.delete({ where: { id } })
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      )
+    )
+
+    // Revalidate kedua wallet setelah commit
     revalidatePath("/wallet")
     revalidatePath("/dashboard")
-    revalidatePath(`/wallet/${existing.fromWalletId}`)
-    revalidatePath(`/wallet/${existing.toWalletId}`)
+    if (fromWalletId) revalidatePath(`/wallet/${fromWalletId}`)
+    if (toWalletId)   revalidatePath(`/wallet/${toWalletId}`)
     return { success: true }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error) return { success: false, error: error.message }
     return { success: false, error: "Gagal menghapus transfer" }
   }
 }
@@ -547,17 +591,32 @@ export async function deleteExternalTransfer(id: string) {
   const user = await requireAuth()
 
   try {
-    const existing = await prisma.externalTransfer.findFirst({
-      where: { id, userId: user.id },
-    })
-    if (!existing) return { success: false, error: "Transfer tidak ditemukan" }
+    let walletId: string | null = null
 
-    await prisma.externalTransfer.delete({ where: { id } })
+    /*
+     * Serializable + retry untuk konsistensi dengan semua operasi saldo.
+     * Ownership check dan delete dalam satu transaksi mencegah TOCTOU.
+     */
+    await withSerializableRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          const existing = await tx.externalTransfer.findFirst({
+            where: { id, userId: user.id },
+          })
+          if (!existing) throw new Error("Transfer tidak ditemukan")
 
-    // FIX: sebelumnya tidak revalidate wallet, sekarang diperbaiki
-    revalidateWalletPaths([`/wallet/${existing.walletId}`])
+          walletId = existing.walletId
+
+          await tx.externalTransfer.delete({ where: { id } })
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      )
+    )
+
+    revalidateWalletPaths(walletId ? [`/wallet/${walletId}`] : [])
     return { success: true }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error) return { success: false, error: error.message }
     return { success: false, error: "Gagal menghapus transfer" }
   }
 }

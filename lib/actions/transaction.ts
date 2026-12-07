@@ -225,76 +225,98 @@ export async function updateTransaction(
 
   try {
     const v = transactionSchema.parse(data)
+
+    /*
+     * updateTransaction butuh Serializable jika operasi baru adalah expense
+     * dengan wallet — persis seperti createTransaction.
+     *
+     * Income → tidak ada invariant saldo yang bisa dilanggar oleh update.
+     * Expense tanpa wallet → tidak menyentuh saldo wallet apapun.
+     */
+    const needsSerializable = v.type === "expense" && Boolean(v.walletId)
+
     let oldWalletId: string | null = null
 
-    const transaction = await prisma.$transaction(async (tx) => {
-      // 1. Ambil transaksi lama — simpan walletId sebelum update
-      const existing = await tx.transaction.findFirst({
-        where: { id, userId: user.id },
-      })
-      if (!existing) throw new Error("Transaksi tidak ditemukan")
+    const transaction = await withSerializableRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          // ── 1. Ambil transaksi lama (dalam tx) ─────────────────────
+          const existing = await tx.transaction.findFirst({
+            where: { id, userId: user.id },
+          })
+          if (!existing) throw new Error("Transaksi tidak ditemukan")
 
-      // Simpan ke outer scope untuk revalidation
-      oldWalletId = existing.walletId ?? null
+          // Simpan ke outer scope untuk revalidation setelah commit
+          oldWalletId = existing.walletId ?? null
 
-      // 2. Validasi wallet baru
-      if (v.walletId) {
-        const wallet = await tx.wallet.findFirst({
-          where: { id: v.walletId, userId: user.id, status: "active" },
-        })
-        if (!wallet) throw new Error("Wallet tidak ditemukan atau tidak aktif")
-      }
-
-      // 3. Validasi saldo untuk expense — memperhitungkan transaksi lama
-      if (v.type === "expense" && v.walletId) {
-        const targetWalletId = v.walletId
-        const existingWallet = existing.walletId
-        const existingAmount = Number(existing.amount)
-        const existingType   = existing.type
-
-        let availableBalance = await computeBalanceInTx(tx, targetWalletId)
-
-        /*
-         * Penyesuaian saldo berdasarkan posisi transaksi lama:
-         *
-         * Case A: wallet sama, tipe sama (expense → expense)
-         *   Saldo dikembalikan sebesar oldAmount, lalu cek newAmount.
-         *
-         * Case B: wallet sama, tipe berubah (income → expense)
-         *   Income lama dihapus → saldo turun sebesar oldAmount.
-         *
-         * Case C: wallet berbeda (pindah wallet)
-         *   Efek lama di wallet lama hilang secara runtime — tidak perlu adjust.
-         */
-        if (existingWallet === targetWalletId) {
-          if (existingType === "expense") {
-            availableBalance += existingAmount   // kembalikan expense lama
-          } else if (existingType === "income") {
-            availableBalance -= existingAmount   // income lama hilang
+          // ── 2. Validasi wallet baru (jika ada) ──────────────────────
+          if (v.walletId) {
+            const wallet = await tx.wallet.findFirst({
+              where: { id: v.walletId, userId: user.id, status: "active" },
+            })
+            if (!wallet) throw new Error("Wallet tidak ditemukan atau tidak aktif")
           }
-        }
 
-        if (availableBalance < v.amount) {
-          throw new Error(
-            `Saldo tidak cukup. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")}`
-          )
-        }
-      }
+          // ── 3. Cek saldo untuk expense dengan wallet ────────────────
+          //
+          // Harus memperhitungkan bahwa transaksi lama (existing) sedang
+          // diganti — jangan hitung dua kali.
+          //
+          // Case A: wallet sama, tipe sama (expense → expense)
+          //   computeBalanceInTx sudah menyertakan expense lama.
+          //   Kembalikan expense lama (+ existingAmount) lalu cek newAmount.
+          //
+          // Case B: wallet sama, tipe berubah (income → expense)
+          //   computeBalanceInTx sudah menyertakan income lama.
+          //   Kurangi income lama (- existingAmount) lalu cek newAmount.
+          //
+          // Case C: wallet berbeda
+          //   Efek lama di oldWallet hilang otomatis saat record diupdate.
+          //   Cek saldo di newWallet langsung (tanpa koreksi).
+          if (v.type === "expense" && v.walletId) {
+            const targetWalletId  = v.walletId
+            const existingWalletId = existing.walletId
+            const existingAmount  = Number(existing.amount)
+            const existingType    = existing.type
 
-      // 4. Update
-      return tx.transaction.update({
-        where: { id },
-        data: {
-          type:            v.type,
-          description:     v.description,
-          amount:          v.amount,
-          transactionDate: v.transactionDate,
-          walletId:        v.walletId ?? null,
+            let availableBalance = await computeBalanceInTx(tx, targetWalletId)
+
+            if (existingWalletId === targetWalletId) {
+              if (existingType === "expense") {
+                // Kembalikan expense lama — kita hanya mengganti nilainya
+                availableBalance += existingAmount
+              } else if (existingType === "income") {
+                // Income lama akan hilang — kurangi dari available
+                availableBalance -= existingAmount
+              }
+            }
+
+            if (availableBalance < v.amount) {
+              throw new Error(
+                `Saldo tidak cukup. Tersedia: Rp ${availableBalance.toLocaleString("id-ID")}`
+              )
+            }
+          }
+
+          // ── 4. Update ───────────────────────────────────────────────
+          return tx.transaction.update({
+            where: { id },
+            data: {
+              type:            v.type,
+              description:     v.description,
+              amount:          v.amount,
+              transactionDate: v.transactionDate,
+              walletId:        v.walletId ?? null,
+            },
+          })
         },
-      })
-    })
+        needsSerializable
+          ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+          : undefined
+      )
+    )
 
-    // Revalidate wallet lama (oldWalletId) + wallet baru (v.walletId)
+    // revalidate setelah commit — wallet lama dan baru
     revalidateAll([v.walletId ?? null, oldWalletId])
     return { success: true, transaction: toTransactionData(transaction) }
   } catch (error) {
@@ -310,16 +332,39 @@ export async function deleteTransaction(id: string) {
   const user = await requireAuth()
 
   try {
-    const existing = await prisma.transaction.findFirst({
-      where: { id, userId: user.id },
-    })
-    if (!existing) return { success: false, error: "Transaksi tidak ditemukan" }
+    let deletedWalletId: string | null = null
 
-    await prisma.transaction.delete({ where: { id } })
+    /*
+     * Gunakan Serializable + retry karena delete income bersamaan dengan
+     * create expense dari wallet yang sama dapat menyebabkan expense lolos
+     * cek saldo berdasarkan income yang sebentar lagi dihapus (Skenario B
+     * dari audit Stage 2C).
+     *
+     * Dengan Serializable, PostgreSQL akan mendeteksi konflik antara
+     * transaksi yang membaca saldo (createTransaction) dan transaksi yang
+     * mengubah data yang dibaca (deleteTransaction), lalu abort salah satu.
+     */
+    await withSerializableRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          // ownership check dan delete dalam satu transaksi
+          const existing = await tx.transaction.findFirst({
+            where: { id, userId: user.id },
+          })
+          if (!existing) throw new Error("Transaksi tidak ditemukan")
 
-    revalidateAll([existing.walletId ?? null])
+          deletedWalletId = existing.walletId ?? null
+
+          await tx.transaction.delete({ where: { id } })
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      )
+    )
+
+    revalidateAll([deletedWalletId])
     return { success: true }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error) return { success: false, error: error.message }
     return { success: false, error: "Gagal menghapus transaksi" }
   }
 }
