@@ -1,6 +1,7 @@
 "use server"
 
 import { prisma } from "@/lib/prisma"
+import { Prisma } from "@prisma/client"
 import type { Transaction } from "@prisma/client"
 import { requireAuth } from "@/lib/session"
 import { revalidatePath } from "next/cache"
@@ -8,6 +9,7 @@ import { z } from "zod"
 import { TransactionData } from "@/types/transaction"
 import { transactionSchema } from "@/lib/validations/transaction"
 import { cache } from "react"
+import { withSerializableRetry } from "@/lib/concurrency"
 
 // ─── Helper ───────────────────────────────────────────────────────
 
@@ -147,37 +149,62 @@ export async function createTransaction(data: z.infer<typeof transactionSchema>)
   try {
     const v = transactionSchema.parse(data)
 
-    const transaction = await prisma.$transaction(async (tx) => {
-      // 1. Validasi wallet
-      if (v.walletId) {
-        const wallet = await tx.wallet.findFirst({
-          where: { id: v.walletId, userId: user.id, status: "active" },
-        })
-        if (!wallet) throw new Error("Wallet tidak ditemukan atau tidak aktif")
-      }
+    /*
+     * Hanya operasi expense dengan wallet yang butuh Serializable isolation.
+     * Income dan transaksi tanpa wallet tidak menyentuh saldo wallet,
+     * sehingga tidak ada race condition yang perlu dicegah.
+     */
+    const needsSerializable = v.type === "expense" && Boolean(v.walletId)
 
-      // 2. Untuk expense dengan wallet — cek saldo atomic
-      if (v.type === "expense" && v.walletId) {
-        const balance = await computeBalanceInTx(tx, v.walletId)
-        if (balance < v.amount) {
-          throw new Error(
-            `Saldo tidak cukup. Tersedia: Rp ${balance.toLocaleString("id-ID")}`
-          )
-        }
-      }
+    const transaction = await withSerializableRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          // 1. Validasi wallet
+          if (v.walletId) {
+            const wallet = await tx.wallet.findFirst({
+              where: { id: v.walletId, userId: user.id, status: "active" },
+            })
+            if (!wallet) throw new Error("Wallet tidak ditemukan atau tidak aktif")
+          }
 
-      // 3. Insert
-      return tx.transaction.create({
-        data: {
-          type:            v.type,
-          description:     v.description,
-          amount:          v.amount,
-          transactionDate: v.transactionDate,
-          userId:          user.id,
-          walletId:        v.walletId ?? null,
+          // 2. Untuk expense dengan wallet — cek saldo atomic
+          if (v.type === "expense" && v.walletId) {
+            const balance = await computeBalanceInTx(tx, v.walletId)
+            if (balance < v.amount) {
+              throw new Error(
+                `Saldo tidak cukup. Tersedia: Rp ${balance.toLocaleString("id-ID")}`
+              )
+            }
+          }
+
+          // 3. Insert
+          return tx.transaction.create({
+            data: {
+              type:            v.type,
+              description:     v.description,
+              amount:          v.amount,
+              transactionDate: v.transactionDate,
+              userId:          user.id,
+              walletId:        v.walletId ?? null,
+            },
+          })
         },
-      })
-    })
+        /*
+         * Serializable isolation untuk expense dengan wallet:
+         * mencegah dua pengeluaran bersamaan dari wallet yang sama
+         * melewati cek saldo dan membuat saldo negatif.
+         *
+         * PostgreSQL akan mendeteksi konflik dan melempar
+         * SerializationFailure (40001) yang di-retry oleh withSerializableRetry.
+         *
+         * Income dan transaksi tanpa wallet memakai default (ReadCommitted)
+         * karena tidak ada invariant saldo yang perlu dijaga.
+         */
+        needsSerializable
+          ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+          : undefined
+      )
+    )
 
     revalidateAll([v.walletId ?? null])
     return { success: true, transaction: toTransactionData(transaction) }
