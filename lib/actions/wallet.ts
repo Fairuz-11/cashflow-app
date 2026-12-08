@@ -355,7 +355,11 @@ export async function createInternalTransfer(
       )
     )
 
-    revalidateWalletPaths()
+    // Revalidate halaman wallet list + kedua halaman detail wallet yang terlibat
+    revalidateWalletPaths([
+      `/wallet/${data.fromWalletId}`,
+      `/wallet/${data.toWalletId}`,
+    ])
     return { success: true, transfer: toTransferData(transfer) }
   } catch (error) {
     if (error instanceof z.ZodError) return { success: false, error: error.issues[0].message }
