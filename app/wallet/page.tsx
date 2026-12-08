@@ -210,10 +210,28 @@ export default function WalletPage() {
           eyebrow="Keuangan"
           title="Dompet Saya"
           action={
-            <GlassButton variant="primary" size="sm" onClick={() => setShowCreate(true)}
-              leftIcon={<svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>}>
-              Tambah
-            </GlassButton>
+            <div className="flex items-center gap-2">
+              {/* Tombol Transfer — hanya muncul jika ada ≥ 2 wallet aktif */}
+              {wallets.length >= 2 && (
+                <GlassButton
+                  variant="glass"
+                  size="sm"
+                  onClick={() => setShowTransfer(true)}
+                  leftIcon={
+                    <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                        d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
+                    </svg>
+                  }
+                >
+                  Transfer
+                </GlassButton>
+              )}
+              <GlassButton variant="primary" size="sm" onClick={() => setShowCreate(true)}
+                leftIcon={<svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>}>
+                Tambah
+              </GlassButton>
+            </div>
           }
         />
 
