@@ -162,6 +162,53 @@ export function InternalTransferModal({ defaultFromId, onClose, onSuccess }: Int
           onClose={onClose}
         />
 
+        {/* Step indicator — hanya tampil saat form/confirm, bukan loading/empty */}
+        {!isLoading && wallets.length >= 2 && (
+          <div className="flex items-center gap-0 border-b border-[var(--border-subtle)]">
+            {(["form", "confirm"] as Step[]).map((s, i) => {
+              const isActive   = step === s
+              const isDone     = s === "form" && step === "confirm"
+              const labels     = ["1\u2009Isi form", "2\u2009Konfirmasi"]
+              return (
+                <div
+                  key={s}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-semibold transition-colors"
+                  style={{
+                    color: isActive
+                      ? "var(--accent)"
+                      : isDone
+                        ? "var(--positive)"
+                        : "var(--text-disabled)",
+                    borderBottom: isActive
+                      ? "2px solid var(--accent)"
+                      : isDone
+                        ? "2px solid var(--positive)"
+                        : "2px solid transparent",
+                    marginBottom: "-1px",
+                  }}
+                >
+                  {isDone ? (
+                    <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                    </svg>
+                  ) : (
+                    <span
+                      className="flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold"
+                      style={{
+                        background: isActive ? "var(--accent)" : "var(--glass-bg-strong)",
+                        color: isActive ? "white" : "var(--text-disabled)",
+                      }}
+                    >
+                      {i + 1}
+                    </span>
+                  )}
+                  {labels[i]}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
         {/* ── LOADING STATE ── */}
         {isLoading && (
           <div className="px-5 py-10 flex items-center justify-center gap-3">
@@ -450,11 +497,13 @@ export function InternalTransferModal({ defaultFromId, onClose, onSuccess }: Int
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--text-tertiary)]">Tanggal</span>
                   <span className="font-medium text-[var(--text-primary)]">
-                    {new Date(date).toLocaleDateString("id-ID", {
-                      day:   "numeric",
-                      month: "long",
-                      year:  "numeric",
-                    })}
+                    {date
+                      ? new Date(date + "T00:00:00").toLocaleDateString("id-ID", {
+                          day:   "numeric",
+                          month: "long",
+                          year:  "numeric",
+                        })
+                      : "—"}
                   </span>
                 </div>
                 {note.trim() && (
