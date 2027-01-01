@@ -47,11 +47,10 @@ export function CreateChallengeModal({ onClose, onSuccess }: CreateChallengeModa
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[200] flex items-end justify-center sm:items-center sm:p-4" style={{ isolation: "isolate" }}>
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm animate-fade-in" onClick={onClose} />
       <div
-        className="relative w-full overflow-hidden rounded-t-[28px] sm:rounded-[28px] sm:max-w-sm animate-bottom-sheet sm:animate-scale-in"
-        style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)", boxShadow: "var(--shadow-float-value)" }}
+        className="relative w-full overflow-hidden rounded-t-[28px] sm:rounded-[28px] sm:max-w-sm animate-bottom-sheet sm:animate-scale-in glass-card glass-shimmer"
       >
         <DarkModalHeader eyebrow="No-Spend Challenge" title="Mulai Tantangan Baru" subtitle="Kurangi pengeluaran tidak penting" onClose={onClose} />
 

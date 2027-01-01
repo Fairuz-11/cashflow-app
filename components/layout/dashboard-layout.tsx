@@ -20,7 +20,7 @@ export function DashboardLayout({ children, userName }: DashboardLayoutProps) {
   }
 
   return (
-    <div className="flex min-h-dvh bg-[var(--bg-base)]">
+    <div className="flex min-h-dvh">
       {/* Desktop sidebar */}
       <AppNav userName={userName} onLogout={handleLogout} />
 

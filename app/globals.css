@@ -128,22 +128,28 @@
   color-scheme: dark;
 
   /* Backgrounds */
-  --bg-base:     #0c0c0f;
-  --bg-elevated: #131318;
-  --bg-overlay:  #1a1a22;
+  --bg-base:     #0d0d12;
+  --bg-elevated: #16161e;
+  --bg-overlay:  #1e1e28;
 
-  /* Glass surfaces — dark */
-  --glass-bg:         rgba(255, 255, 255, 0.055);
-  --glass-bg-strong:  rgba(255, 255, 255, 0.10);
-  --glass-bg-subtle:  rgba(255, 255, 255, 0.025);
-  --glass-border:     rgba(255, 255, 255, 0.10);
+  /* Glass surfaces — dark
+     Dinaikkan signifikan agar ada kontras visual nyata dari bg-base.
+     Dengan ambient background yang bervariasi, blur kini menghasilkan
+     efek refraksi yang terlihat. */
+  --glass-bg:         rgba(255, 255, 255, 0.08);
+  --glass-bg-strong:  rgba(255, 255, 255, 0.13);
+  --glass-bg-subtle:  rgba(255, 255, 255, 0.04);
+  --glass-border:     rgba(255, 255, 255, 0.12);
+
+  /* Inner highlight — tepi atas card yang menangkap "cahaya" */
+  --glass-highlight:  rgba(255, 255, 255, 0.14);
 
   /* Text */
   --text-primary:   rgba(255, 255, 255, 0.95);
   --text-secondary: rgba(255, 255, 255, 0.60);
-  --text-tertiary:  rgba(255, 255, 255, 0.35);
+  --text-tertiary:  rgba(255, 255, 255, 0.47);
   --text-disabled:  rgba(255, 255, 255, 0.20);
-  --text-inverse:   #0c0c0f;
+  --text-inverse:   #0d0d12;
 
   /* Accent — blue */
   --accent:        #3b82f6;
@@ -163,12 +169,16 @@
   --border-subtle: rgba(255, 255, 255, 0.055);
   --border-strong: rgba(255, 255, 255, 0.20);
 
-  /* Shadows */
-  --shadow-glass-value: 0 8px 32px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.07) inset;
-  --shadow-card-value:  0 4px 24px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
-  --shadow-float-value: 0 20px 60px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  /* Shadows — ditingkatkan untuk kedalaman nyata */
+  --shadow-glass-value: 0 8px 32px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  --shadow-card-value:  0 4px 24px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.07) inset;
+  --shadow-float-value: 0 20px 60px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.10) inset;
 
-  --noise-opacity: 0.04;
+  --noise-opacity: 0.045;
+
+  /* Ambient background colors — digunakan untuk memberi "sesuatu di balik kaca" */
+  --ambient-blue:   rgba(59, 130, 246, 0.04);
+  --ambient-purple: rgba(139, 92, 246, 0.03);
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -183,10 +193,13 @@
   --bg-overlay:  #ffffff;
 
   /* Glass surfaces — light */
-  --glass-bg:         rgba(255, 255, 255, 0.70);
-  --glass-bg-strong:  rgba(255, 255, 255, 0.90);
-  --glass-bg-subtle:  rgba(255, 255, 255, 0.45);
-  --glass-border:     rgba(0, 0, 0, 0.08);
+  --glass-bg:         rgba(255, 255, 255, 0.62);
+  --glass-bg-strong:  rgba(255, 255, 255, 0.82);
+  --glass-bg-subtle:  rgba(255, 255, 255, 0.38);
+  --glass-border:     rgba(0, 0, 0, 0.07);
+
+  /* Inner highlight */
+  --glass-highlight:  rgba(255, 255, 255, 0.90);
 
   /* Text */
   --text-primary:   rgba(0, 0, 0, 0.90);
@@ -227,7 +240,7 @@
 html {
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
-  background-color: #0c0c0f;
+  background-color: #0d0d12;
 }
 
 body {
@@ -242,21 +255,44 @@ body {
   font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
   transition: background-color var(--duration-slow) var(--ease-smooth),
               color var(--duration-slow) var(--ease-smooth);
-}
 
+  /*
+    Ambient background — memberi variasi warna di balik glass agar backdrop blur
+    menghasilkan efek refraksi yang nyata. Nilai sebelumnya (0.04/0.03) terlalu
+    lemah untuk terlihat. Nilai ini bisa disesuaikan di satu tempat saja.
+  */
+  background-image:
+    radial-gradient(ellipse 90% 60% at 15% 5%,  rgba(59, 130, 246, 0.12) 0%, transparent 65%),
+    radial-gradient(ellipse 70% 50% at 85% 85%,  rgba(139, 92, 246, 0.09) 0%, transparent 65%),
+    radial-gradient(ellipse 50% 40% at 50% 50%,  rgba(16, 185, 129, 0.04) 0%, transparent 70%);
+  background-attachment: fixed;
+}
 /* ═══════════════════════════════════════════════════════════════
    5. GLASS UTILITY CLASSES
    ═══════════════════════════════════════════════════════════════ */
 
 .glass-card {
   background: var(--glass-bg);
-  backdrop-filter: blur(var(--blur-glass));
-  -webkit-backdrop-filter: blur(var(--blur-glass));
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-card-value);
   border-radius: var(--radius-xl);
   position: relative;
   overflow: hidden;
+}
+
+/* Fallback untuk browser tanpa backdrop-filter */
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-card {
+    background: var(--bg-elevated);
+  }
+  .glass-card-strong {
+    background: var(--bg-elevated);
+  }
+  .glass-nav {
+    background: var(--bg-elevated);
+  }
 }
 
 .glass-card-strong {
@@ -280,6 +316,20 @@ body {
   overflow: hidden;
 }
 
+/*
+  glass-card-content — surface untuk section yang menampilkan konten keuangan.
+  Lebih solid dari glass-card agar angka dan teks mudah dibaca,
+  tapi tetap memberi sedikit kedalaman visual yang berbeda dari glass-card.
+*/
+.glass-card-content {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card-value);
+  border-radius: var(--radius-xl);
+  position: relative;
+  overflow: hidden;
+}
+
 .glass-noise::before {
   content: "";
   position: absolute;
@@ -292,28 +342,52 @@ body {
   z-index: 0;
 }
 
+/*
+  glass-shimmer — highlight tepi atas yang mensimulasikan pantulan cahaya.
+  Diperkuat agar terlihat nyata pada background gelap.
+*/
 .glass-shimmer::after {
   content: "";
   position: absolute;
   inset-x: 0;
   top: 0;
-  height: 1px;
+  height: 2px;
   background: linear-gradient(90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.18) 30%,
+    rgba(255, 255, 255, 0.08) 15%,
     rgba(255, 255, 255, 0.28) 50%,
-    rgba(255, 255, 255, 0.18) 70%,
+    rgba(255, 255, 255, 0.08) 85%,
     transparent 100%
   );
   pointer-events: none;
   z-index: 1;
 }
 
+/*
+  glass-inset — inner highlight pada tepi atas (dipakai via ::before pada komponen tertentu).
+  Berbeda dari shimmer: shimmer adalah 1px line, inset adalah gradient blur yang lebih lebar.
+*/
+.glass-inset::before {
+  content: "";
+  position: absolute;
+  inset-x: 0;
+  top: 0;
+  height: 56px;
+  background: linear-gradient(180deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0.02) 60%,
+    transparent 100%
+  );
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 0;
+}
+
 .glass-nav {
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(var(--blur-glass-lg));
-  -webkit-backdrop-filter: blur(var(--blur-glass-lg));
-  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(48px) saturate(180%);
+  -webkit-backdrop-filter: blur(48px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: var(--shadow-float-value);
 }
 

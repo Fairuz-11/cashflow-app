@@ -328,7 +328,7 @@ export default function ExpensePage() {
                       <div className="divide-y divide-[var(--border-subtle)]">
                         {group.items.map(t => (
                           <div key={t.id}
-                            className="flex items-center gap-3 px-5 py-3.5 hover:bg-[var(--glass-bg-subtle)] transition-colors">
+                            className="flex items-center gap-3 px-5 py-3.5 hover:bg-[var(--glass-bg-strong)] transition-colors">
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
                               style={{ background: "var(--negative-subtle)" }}>
                               <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"

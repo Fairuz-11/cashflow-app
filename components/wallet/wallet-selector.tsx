@@ -138,7 +138,7 @@ export function WalletSelector({
       {/* Invisible overlay untuk menutup dropdown saat klik di luar */}
       <div
         className="fixed inset-0"
-        style={{ zIndex: 9998 }}
+        style={{ zIndex: 299 }}
         onClick={() => setIsOpen(false)}
       />
 
@@ -146,7 +146,7 @@ export function WalletSelector({
       <div
         className="fixed overflow-hidden rounded-[16px] animate-slide-down"
         style={{
-          zIndex:     9999,
+          zIndex:     300,
           left:       dropdownStyle.left,
           width:      dropdownStyle.width,
           ...(dropdownStyle.top    !== undefined && { top:    dropdownStyle.top    }),

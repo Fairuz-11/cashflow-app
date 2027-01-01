@@ -38,6 +38,7 @@ function TotalHero({ wallets, onTransfer, onExternalSend, onReconcile }: {
 
   return (
     <section
+      aria-label="Total saldo semua wallet"
       className="relative overflow-hidden rounded-[28px] glass-noise glass-shimmer"
       style={{
         background: "linear-gradient(135deg, #0a0a14 0%, #0d1a3a 50%, #0a1428 100%)",
@@ -51,8 +52,8 @@ function TotalHero({ wallets, onTransfer, onExternalSend, onReconcile }: {
         {/* Label */}
         <div className="mb-5 inline-flex items-center gap-2 rounded-full px-3 py-1.5"
           style={{ background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.09)" }}>
-          <span className="h-1.5 w-1.5 rounded-full bg-blue-400 animate-pulse"
-            style={{ boxShadow: "0 0 6px rgba(96,165,250,0.9)" }} />
+          <span className="h-1.5 w-1.5 rounded-full bg-blue-400"
+            style={{ boxShadow: "0 0 5px rgba(96,165,250,0.6)" }} />
           <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-blue-300/80">Total Saldo</p>
         </div>
 

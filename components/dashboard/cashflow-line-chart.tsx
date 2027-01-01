@@ -100,8 +100,9 @@ export function CashflowLineChart({ balanceData }: CashflowLineChartProps) {
   const isPositiveBalance = (hovered?.balance ?? 0) >= 0
 
   return (
-    <section className="glass-card glass-shimmer overflow-hidden rounded-[24px]">
-      <div className="px-5 pt-5 pb-4 sm:px-6">
+    <section className="glass-card glass-shimmer glass-inset overflow-hidden rounded-[24px]">
+      <div className="px-5 pt-5 pb-4 sm:px-6"
+        style={{ borderBottom: "1px solid var(--border-subtle)" }}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-[var(--text-tertiary)]">
@@ -128,6 +129,8 @@ export function CashflowLineChart({ balanceData }: CashflowLineChartProps) {
           <svg
             ref={svgRef}
             viewBox={`0 0 ${W} ${H}`}
+            role="img"
+            aria-label="Grafik pergerakan saldo kumulatif"
             className="block h-auto w-full touch-none select-none overflow-visible"
             onPointerMove={handlePointerMove}
             onPointerLeave={() => setHoverIdx(null)}

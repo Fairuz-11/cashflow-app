@@ -44,11 +44,10 @@ export function ChallengeActions({ challengeId, challengeName, isExpired, onSucc
 
       {/* Confirm overlay */}
       {confirm && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+        <div className="fixed inset-0 z-[200] flex items-end justify-center sm:items-center sm:p-4" style={{ isolation: "isolate" }}>
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => !isLoading && setConfirm(null)} />
           <div
-            className="relative w-full overflow-hidden rounded-t-[28px] sm:rounded-[28px] sm:max-w-xs"
-            style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)", boxShadow: "var(--shadow-float-value)" }}
+            className="relative w-full overflow-hidden rounded-t-[28px] sm:rounded-[28px] sm:max-w-xs glass-card glass-shimmer"
           >
             <div className="mx-auto mt-3 mb-0 h-1 w-10 rounded-full sm:hidden" style={{ background: "var(--border-strong)" }} />
             <div className="px-5 py-6 space-y-4">

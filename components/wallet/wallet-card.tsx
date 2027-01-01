@@ -101,12 +101,7 @@ export function WalletCard({ wallet, onEdit, onRefresh, onClick }: WalletCardPro
             <>
               <div className="fixed inset-0 z-10" onClick={() => setShowMenu(false)} />
               <div
-                className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-[14px] animate-scale-in"
-                style={{
-                  background: "var(--bg-elevated)",
-                  border: "1px solid var(--border)",
-                  boxShadow: "var(--shadow-float-value)",
-                }}
+                className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-[14px] animate-scale-in glass-nav"
               >
                 <button
                   onClick={() => { setShowMenu(false); onEdit(wallet) }}

@@ -26,14 +26,15 @@ export function CashflowTrendChart({ income, expense, profit }: CashflowTrendCha
   ]
 
   return (
-    <section className="glass-card glass-shimmer overflow-hidden rounded-[24px]">
+    <section aria-label="Ringkasan cashflow" className="glass-card-content glass-shimmer overflow-hidden rounded-[24px]">
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 sm:px-6 border-b border-[var(--border-subtle)]">
         <div className="flex items-center gap-2.5">
-          <div className="h-5 w-0.5 rounded-full bg-[var(--accent)]" />
+          <div className="h-5 w-[3px] rounded-full bg-[var(--accent)]"
+            style={{ boxShadow: "0 0 8px rgba(59,130,246,0.5)" }} />
           <p className="text-sm font-semibold text-[var(--text-primary)]">Ringkasan Cashflow</p>
         </div>
-        <span className="text-[11px] font-medium text-[var(--text-tertiary)]">Semua transaksi</span>
+        <span className="text-[11px] font-medium text-[var(--text-tertiary)]">Semua waktu</span>
       </div>
 
       {/* Mobile layout */}

@@ -343,7 +343,7 @@ export default function IncomePage() {
                       <div className="divide-y divide-[var(--border-subtle)]">
                         {group.items.map(t => (
                           <div key={t.id}
-                            className="flex items-center gap-3 px-5 py-3.5 hover:bg-[var(--glass-bg-subtle)] transition-colors">
+                            className="flex items-center gap-3 px-5 py-3.5 hover:bg-[var(--glass-bg-strong)] transition-colors">
                             {/* Avatar */}
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
                               style={{ background: "var(--positive-subtle)" }}>

@@ -24,10 +24,14 @@ export function UpcomingTransactions({ transactions }: UpcomingTransactionsProps
   const paginated  = transactions.slice((page - 1) * PER_PAGE, page * PER_PAGE)
 
   return (
-    <section className="glass-card glass-shimmer overflow-hidden rounded-[24px]">
+    <section aria-label="Transaksi terbaru" className="glass-card-content glass-shimmer overflow-hidden rounded-[24px]">
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 sm:px-6 border-b border-[var(--border-subtle)]">
-        <p className="text-sm font-semibold text-[var(--text-primary)]">Transaksi Terbaru</p>
+        <div className="flex items-center gap-2.5">
+          <div className="h-5 w-[3px] rounded-full"
+            style={{ background: "var(--positive)", boxShadow: "0 0 8px rgba(16,185,129,0.5)" }} />
+          <p className="text-sm font-semibold text-[var(--text-primary)]">Transaksi Terbaru</p>
+        </div>
         <span className="rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--text-tertiary)]"
           style={{ background: "var(--glass-bg-strong)", border: "1px solid var(--border-subtle)" }}>
           {transactions.length} total
@@ -41,7 +45,7 @@ export function UpcomingTransactions({ transactions }: UpcomingTransactionsProps
             const isIncome = tx.type === "income"
             return (
               <div key={tx.id}
-                className="flex items-center gap-3 px-5 py-3.5 sm:px-6 hover:bg-[var(--glass-bg-subtle)] transition-colors">
+                className="flex items-center gap-3 px-5 py-3.5 sm:px-6 hover:bg-[var(--glass-bg-strong)] transition-colors">
                 {/* Avatar */}
                 <div
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
@@ -57,7 +61,18 @@ export function UpcomingTransactions({ transactions }: UpcomingTransactionsProps
                 {/* Info */}
                 <div className="flex-1 min-w-0">
                   <p className="truncate text-sm font-medium text-[var(--text-primary)]">{tx.description}</p>
-                  <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">{fmtDate(tx.transactionDate)}</p>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <p className="text-[11px] text-[var(--text-tertiary)]">{fmtDate(tx.transactionDate)}</p>
+                    {tx.walletId && (
+                      <>
+                        <span className="text-[var(--border-strong)] text-[11px]">·</span>
+                        <span className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ background: "var(--accent)", opacity: 0.7 }}
+                          aria-label="Terhubung wallet"
+                        />
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {/* Amount */}
